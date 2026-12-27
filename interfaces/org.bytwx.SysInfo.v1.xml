@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  org.bytwx.SysInfo.v1 — system information (Phase-4 M4.1/M4.2). STABLE
+-->
+<node name="/org/bytwx/SysInfo">
+  <interface name="org.bytwx.SysInfo.v1">
+    <method name="GetInfo">
+      <arg name="info" type="a{ss}" direction="out"/>
+    </method>
+    <property name="Hostname" type="s" access="read"/>
+    <property name="KernelVersion" type="s" access="read"/>
+    <property name="OsName" type="s" access="read"/>
+    <property name="CpuModel" type="s" access="read"/>
+    <property name="CoreCount" type="u" access="read"/>
+    <property name="MemoryTotalKib" type="t" access="read"/>
+    <property name="MemoryAvailableKib" type="t" access="read"/>
+    <property name="UptimeSeconds" type="t" access="read"/>
+  </interface>
+</node>

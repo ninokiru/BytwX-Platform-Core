@@ -1,0 +1,112 @@
+//! bytwx-settingsd — D-Bus daemon for org.bytwx.Settings.v1 (Phase-4 M4.1).
+//!
+//! Serves the versioned interface defined in interfaces/org.bytwx.Settings.v1.xml.
+//! Persistence lives in the bytwx-settings core library (unit-tested there).
+
+use bytwx_log::init as init_logging;
+use bytwx_settings::Settings;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use zbus::object_server::SignalEmitter;
+use zbus::{connection, interface, zvariant::Value};
+
+const BUS_NAME: &str = "org.bytwx.Settings";
+const OBJECT_PATH: &str = "/org/bytwx/Settings";
+
+struct SettingsIface {
+    state: Arc<Mutex<Settings>>,
+    path: PathBuf,
+}
+
+#[interface(name = "org.bytwx.Settings.v1")]
+impl SettingsIface {
+    fn get(&self, key: &str) -> Result<Value, zbus::fdo::Error> {
+        self.state
+            .lock()
+            .unwrap()
+            .get(key)
+            .cloned()
+            .map(|v| v.into())
+            .ok_or_else(|| zbus::fdo::Error::UnknownObject(key.to_string()))
+    }
+
+    fn set(
+        &self,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        key: String,
+        value: Value,
+    ) -> Result<(), zbus::fdo::Error> {
+        let json: serde_json::Value = serde_json::to_value(&value)
+            .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.set(&key, json);
+            state
+                .save(&self.path)
+                .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
+        }
+        emitter
+            .changed(&key, &value)
+            .map_err(zbus::fdo::Error::ZBus)?;
+        tracing::info!(key = %key, "settings changed");
+        Ok(())
+    }
+
+    fn get_all(&self) -> Result<HashMap<String, Value>, zbus::fdo::Error> {
+        // Snapshot keys first to avoid holding the lock while iterating.
+        let keys: Vec<String> = self.state.lock().unwrap().keys().map(String::from).collect();
+        let mut out = HashMap::new();
+        let state = self.state.lock().unwrap();
+        for key in keys {
+            if let Some(v) = state.get(&key) {
+                out.insert(key, v.clone().into());
+            }
+        }
+        Ok(out)
+    }
+
+    #[zbus(signal)]
+    async fn changed(signal_ctxt: &SignalEmitter<'_>, key: &str, value: &Value) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn schema_version(&self) -> u32 {
+        1
+    }
+}
+
+fn default_path() -> PathBuf {
+    if let Ok(p) = std::env::var("BYTWX_SETTINGS_PATH") {
+        return PathBuf::from(p);
+    }
+    let config = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            PathBuf::from(home).join(".config")
+        });
+    config.join("bytwx").join("settings.json")
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    init_logging();
+    let path = default_path();
+    let state = Arc::new(Mutex::new(Settings::load(&path)?));
+    tracing::info!(path = %path.display(), "settings daemon starting");
+
+    let conn = connection::Builder::session()?
+        .name(BUS_NAME)?
+        .serve_at(
+            OBJECT_PATH,
+            SettingsIface {
+                state,
+                path: path.clone(),
+            },
+        )?
+        .build()?;
+
+    // Block until the connection closes.
+    std::thread::sleep(std::time::Duration::MAX);
+    drop(conn);
+    Ok(())
+}

@@ -1,0 +1,15 @@
+[package]
+name = "bytwx-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bytwx-eventsd"
+path = "src/bin/eventsd.rs"
+
+[dependencies]
+bytwx-log = { path = "../bytwx-log" }
+zbus.workspace = true
+tracing.workspace = true
+serde.workspace = true

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  org.bytwx.Events.v1 — cross-service event hub (Phase-4 M4.1). STABLE
+-->
+<node name="/org/bytwx/Events">
+  <interface name="org.bytwx.Events.v1">
+    <method name="Publish">
+      <arg name="topic" type="s" direction="in"/>
+      <arg name="payload" type="s" direction="in"/>
+    </method>
+    <method name="Topics">
+      <arg name="topics" type="as" direction="out"/>
+    </method>
+    <signal name="Event">
+      <arg name="topic" type="s"/>
+      <arg name="payload" type="s"/>
+    </signal>
+  </interface>
+</node>

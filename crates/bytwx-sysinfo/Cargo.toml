@@ -1,0 +1,14 @@
+[package]
+name = "bytwx-sysinfo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bytwx-sysinfod"
+path = "src/bin/sysinfod.rs"
+
+[dependencies]
+bytwx-log = { path = "../bytwx-log" }
+zbus.workspace = true
+tracing.workspace = true
