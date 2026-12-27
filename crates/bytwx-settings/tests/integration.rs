@@ -26,6 +26,54 @@ fn spawn_daemon(tmpdir: &std::path::Path) -> Daemon {
     Daemon(child)
 }
 
+/// Fault case (user caution #3): the daemon dies mid-session. The client
+/// must observe the failure as a typed error — never crash, never fake state.
+#[tokio::test]
+async fn daemon_death_is_observed_as_typed_error() {
+    if std::env::var("BYTWX_SKIP_DBUS_TESTS").as_deref() == Ok("1") {
+        eprintln!("skipping: BYTWX_SKIP_DBUS_TESTS=1");
+        return;
+    }
+
+    let tmp = std::env::temp_dir().join(format!("bytwx-it-die-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let daemon = spawn_daemon(&tmp);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let conn = zbus::Connection::session().await.expect("session bus");
+    let proxy = zbus::Proxy::new(
+        &conn,
+        "org.bytwx.Settings",
+        "/org/bytwx/Settings",
+        "org.bytwx.Settings.v1",
+    )
+    .await
+    .unwrap();
+
+    // Daemon alive: set works.
+    proxy
+        .call::<_, _, ()>("Set", (&"k".to_string(), &zbus::zvariant::Value::from(1u32)))
+        .await
+        .expect("Set works while daemon lives");
+
+    // Kill the daemon — hard fault injection.
+    drop(daemon);
+    std::thread::sleep(Duration::from_millis(400));
+
+    // The name disappears from the bus.
+    let still_there = conn
+        .name_has_owner("org.bytwx.Settings")
+        .await
+        .unwrap_or(true);
+    assert!(!still_there, "daemon death must release the bus name");
+
+    // A call now fails as a typed D-Bus error (ServiceUnknown), not a hang
+    // or a fabricated success.
+    let result: Result<zbus::zvariant::OwnedValue, _> =
+        proxy.call("Get", (&"k".to_string(),)).await;
+    assert!(result.is_err(), "Get after daemon death must error");
+}
+
 #[tokio::test]
 async fn settings_roundtrip_and_changed_signal() {
     // Skip (not fail) when no session bus is reachable and the test env
