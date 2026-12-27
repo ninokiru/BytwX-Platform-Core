@@ -32,7 +32,11 @@ jobs:
         run: head -80 fmt.log | sed 's/^/::error::/'
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee clippy.log
+
+      - name: Show clippy errors
+        if: failure()
+        run: grep -B1 -A3 "^error" clippy.log | head -80 | sed 's/^/::error::/' || echo "::error::no error lines matched"
 
       - name: Unit tests
         run: cargo test --workspace --lib --bins
