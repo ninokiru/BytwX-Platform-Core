@@ -21,10 +21,15 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install D-Bus + pulse-utils (integration test runtime)
+      - name: Install D-Bus (integration test runtime)
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus pulse-utils ||           (sleep 10 && sudo apt-get update && sudo apt-get install -y dbus pulse-utils)
+          sudo apt-get install -y dbus
+
+      # Non-blocking: audio unit tests are pure parsing; pactl presence only
+      # matters for optional manual runtime checks.
+      - name: Install pulse-utils (optional)
+        run: sudo apt-get install -y pulse-utils || echo "::warning::pulse-utils unavailable"
 
       - name: Format
         run: cargo fmt --all --check 2>&1 | tee fmt.log
