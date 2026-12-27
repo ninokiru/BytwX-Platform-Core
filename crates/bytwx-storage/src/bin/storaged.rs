@@ -5,6 +5,7 @@
 //! USB hotplug events flow through the events daemon.
 
 use bytwx_log::init as init_logging;
+use bytwx_polkit::{check_authorization, Authorization};
 use bytwx_storage::read_mounts;
 use zbus::proxy;
 use zbus::{connection, interface, zvariant};
@@ -38,7 +39,9 @@ trait UDisksObjectManager {
     >;
 }
 
-struct StorageIface;
+struct StorageIface {
+    session: zbus::Connection,
+}
 
 fn to_fdo(e: zbus::Error) -> zbus::fdo::Error {
     zbus::fdo::Error::IOError(e.to_string())
@@ -80,7 +83,19 @@ impl StorageIface {
     }
 
     /// Mount a UDisks2 filesystem node; returns the mount point.
-    async fn mount(&self, block_path: String) -> Result<String, zbus::fdo::Error> {
+    /// Polkit-checked with the ORIGINAL caller's identity (SECURITY.md §3).
+    async fn mount(
+        &self,
+        #[zbus(message_header)] header: zbus::message::Header<'_>,
+        block_path: String,
+    ) -> Result<String, zbus::fdo::Error> {
+        let caller = header.sender().map_err(zbus::fdo::Error::ZBus)?.to_string();
+        match check_authorization(&self.session, &caller, "org.bytwx.Storage.Mount").await {
+            Authorization::Allowed => {}
+            Authorization::Denied => {
+                return Err(zbus::fdo::Error::AccessDenied("denied by policy".into()))
+            }
+        }
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let fs = UDisksFilesystemProxy::builder(&sys)
             .path(block_path.as_str())
@@ -94,7 +109,18 @@ impl StorageIface {
         Ok(mp)
     }
 
-    async fn unmount(&self, block_path: String) -> Result<(), zbus::fdo::Error> {
+    async fn unmount(
+        &self,
+        #[zbus(message_header)] header: zbus::message::Header<'_>,
+        block_path: String,
+    ) -> Result<(), zbus::fdo::Error> {
+        let caller = header.sender().map_err(zbus::fdo::Error::ZBus)?.to_string();
+        match check_authorization(&self.session, &caller, "org.bytwx.Storage.Unmount").await {
+            Authorization::Allowed => {}
+            Authorization::Denied => {
+                return Err(zbus::fdo::Error::AccessDenied("denied by policy".into()))
+            }
+        }
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let fs = UDisksFilesystemProxy::builder(&sys)
             .path(block_path.as_str())
@@ -114,9 +140,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("storage daemon starting");
 
+    // Own session connection, shared with the interface for Polkit checks.
+    let session = zbus::Connection::session().await?;
+
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
-        .serve_at(OBJECT_PATH, StorageIface)?
+        .serve_at(OBJECT_PATH, StorageIface { session })?
         .build()?;
 
     futures_util::future::pending::<()>().await;

@@ -14,5 +14,9 @@
     <method name="Devices">
       <arg name="devices" type="as" direction="out"/>
     </method>
+    <method name="GetModes">
+      <arg name="device" type="s" direction="in"/>
+      <arg name="modes" type="as" direction="out"/>
+    </method>
   </interface>
 </node>

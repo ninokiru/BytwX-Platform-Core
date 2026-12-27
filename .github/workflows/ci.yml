@@ -22,7 +22,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Install D-Bus (integration test runtime)
-        run: sudo apt-get update && sudo apt-get install -y dbus
+        run: sudo apt-get update && sudo apt-get install -y dbus pulse-utils
 
       - name: Format
         run: cargo fmt --all --check 2>&1 | tee fmt.log

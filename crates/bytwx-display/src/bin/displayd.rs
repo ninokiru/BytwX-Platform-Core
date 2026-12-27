@@ -47,6 +47,37 @@ impl DisplayIface {
             .map(|d| d.name)
             .collect()
     }
+
+    /// Available display modes for a DRM connector (read-only, real sysfs).
+    /// Setting modes requires the compositor (labwc, M3.8 decision) — exposed
+    /// here for the Display settings page.
+    async fn get_modes(&self, connector: String) -> Result<Vec<String>, zbus::fdo::Error> {
+        let path = std::path::PathBuf::from("/sys/class/drm")
+            .join(connector)
+            .join("modes");
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
+        Ok(content
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect())
+    }
+
+    /// DRM connector names that expose modes (card0-HDMI-A-1, ...).
+    async fn drm_connectors(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.contains('-') && e.path().join("modes").exists() {
+                    out.push(name);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
 }
 
 #[tokio::main]
