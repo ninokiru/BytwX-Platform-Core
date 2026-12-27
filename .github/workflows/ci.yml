@@ -46,4 +46,8 @@ jobs:
         run: grep -B2 -A10 "panicked|FAILED|test result" unittest.log | head -100 | sed 's/^/::error::/' || echo "::error::no matches"
 
       - name: Integration tests (real session bus)
-        run: dbus-run-session -- cargo test --workspace --tests
+        run: dbus-run-session -- cargo test --workspace --tests 2>&1 | tee integration.log
+
+      - name: Show integration failures
+        if: failure()
+        run: grep -B2 -A10 "panicked|FAILED|test result|error[" integration.log | head -100 | sed 's/^/::error::/' || echo "::error::no matches"
