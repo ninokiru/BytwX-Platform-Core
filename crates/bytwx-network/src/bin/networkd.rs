@@ -30,6 +30,9 @@ trait NmManager {
     #[zbus(name = "GetWirelessEnabled")]
     fn get_wireless_enabled(&self) -> zbus::Result<bool>;
 
+    #[zbus(name = "SetWirelessEnabled")]
+    fn set_wireless_enabled(&self, enabled: bool) -> zbus::Result<()>;
+
     #[zbus(name = "ActivateConnection")]
     fn activate_connection(
         &self,
@@ -152,6 +155,14 @@ impl NetworkIface {
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
         mgr.get_wireless_enabled().await.map_err(to_fdo)
+    }
+
+    async fn set_wireless_enabled(&self, enabled: bool) -> Result<(), zbus::fdo::Error> {
+        let sys = zbus::Connection::system().await.map_err(to_fdo)?;
+        let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
+        mgr.set_wireless_enabled(enabled).await.map_err(to_fdo)?;
+        tracing::info!(enabled, "wireless toggled");
+        Ok(())
     }
 
     /// Scan and list visible access points for a Wi-Fi device.

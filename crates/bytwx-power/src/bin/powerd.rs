@@ -36,7 +36,27 @@ impl Snapshot {
     }
 }
 
+fn to_fdo(e: zbus::Error) -> zbus::fdo::Error {
+    zbus::fdo::Error::IOError(e.to_string())
+}
+
 // --- logind bridge (system bus) -------------------------------------------
+
+#[proxy(
+    interface = "net.hadess.PowerProfiles",
+    default_service = "net.hadess.PowerProfiles",
+    default_path = "/net/hadess/PowerProfiles"
+)]
+trait PowerProfiles {
+    #[zbus(property)]
+    fn active_profile(&self) -> zbus::Result<String>;
+
+    #[zbus(property)]
+    fn set_active_profile(&self, profile: &str) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn profiles(&self) -> zbus::Result<Vec<zbus::zvariant::OwnedValue>>;
+}
 
 #[proxy(
     interface = "org.freedesktop.login1.Manager",
@@ -123,6 +143,54 @@ impl PowerIface {
         mgr.power_off(false)
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))
+    }
+
+    /// Current power profile via power-profiles-daemon (error when absent —
+    /// callers decide how to present missing hardware).
+    async fn power_profile(&self) -> Result<String, zbus::fdo::Error> {
+        let conn = login()
+            .await
+            .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
+        let proxy = PowerProfilesProxy::builder(&conn)
+            .destination("net.hadess.PowerProfiles")
+            .map_err(zbus::fdo::Error::ZBus)?
+            .build()
+            .await
+            .map_err(zbus::fdo::Error::ZBus);
+        match proxy {
+            Ok(p) => p.active_profile().await.map_err(to_fdo),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn set_power_profile(&self, profile: String) -> Result<(), zbus::fdo::Error> {
+        let conn = login()
+            .await
+            .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
+        let proxy = PowerProfilesProxy::builder(&conn)
+            .destination("net.hadess.PowerProfiles")
+            .map_err(zbus::fdo::Error::ZBus)?
+            .build()
+            .await
+            .map_err(zbus::fdo::Error::ZBus)?;
+        proxy.set_active_profile(&profile).await.map_err(to_fdo)
+    }
+
+    /// Lid state from /proc/acpi/button/lid/*/state ("open"/"closed"),
+    /// Ok(false) when no lid — desktops have none and that is honest.
+    async fn lid_closed(&self) -> Result<bool, zbus::fdo::Error> {
+        let mut base = std::path::PathBuf::from("/proc/acpi/button/lid");
+        let mut found: Option<bool> = None;
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for e in entries.flatten() {
+                if let Ok(state) = std::fs::read_to_string(e.path().join("state")) {
+                    found = Some(state.to_lowercase().contains("closed"));
+                    break;
+                }
+            }
+        }
+        base = std::path::PathBuf::from("/proc");
+        Ok(found.unwrap_or(false))
     }
 
     #[zbus(signal)]

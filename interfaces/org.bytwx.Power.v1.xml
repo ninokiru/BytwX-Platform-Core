@@ -6,6 +6,15 @@
     <method name="Suspend"/>
     <method name="Reboot"/>
     <method name="Shutdown"/>
+    <method name="PowerProfile">
+      <arg name="profile" type="s" direction="out"/>
+    </method>
+    <method name="SetPowerProfile">
+      <arg name="profile" type="s" direction="in"/>
+    </method>
+    <method name="LidClosed">
+      <arg name="closed" type="b" direction="out"/>
+    </method>
     <property name="BatteryPercent" type="u" access="read"/>
     <property name="BatteryStatus" type="s" access="read"/>
     <property name="OnBattery" type="b" access="read"/>

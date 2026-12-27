@@ -8,6 +8,9 @@
     <method name="WirelessEnabled">
       <arg name="enabled" type="b" direction="out"/>
     </method>
+    <method name="SetWirelessEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+    </method>
     <method name="Scan">
       <arg name="interface" type="s" direction="in"/>
       <arg name="accessPoints" type="av" direction="out"/>
