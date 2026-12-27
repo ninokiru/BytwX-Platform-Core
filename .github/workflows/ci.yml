@@ -39,7 +39,11 @@ jobs:
         run: grep -B1 -A3 "^error" clippy.log | head -80 | sed 's/^/::error::/' || echo "::error::no error lines matched"
 
       - name: Unit tests
-        run: cargo test --workspace --lib --bins
+        run: cargo test --workspace --lib --bins 2>&1 | tee unittest.log
+
+      - name: Show unit test failures
+        if: failure()
+        run: grep -B2 -A10 "panicked|FAILED|test result" unittest.log | head -100 | sed 's/^/::error::/' || echo "::error::no matches"
 
       - name: Integration tests (real session bus)
         run: dbus-run-session -- cargo test --workspace --tests
