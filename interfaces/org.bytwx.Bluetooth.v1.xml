@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.bytwx.Bluetooth.v1 — BlueZ bridge (M4.5). STABLE. Pairing agent: follow-up. -->
+<node name="/org/bytwx/Bluetooth">
+  <interface name="org.bytwx.Bluetooth.v1">
+    <method name="AdapterPowered">
+      <arg name="powered" type="b" direction="out"/>
+    </method>
+    <method name="SetAdapterPowered">
+      <arg name="powered" type="b" direction="in"/>
+    </method>
+    <method name="Devices">
+      <arg name="devices" type="av" direction="out"/>
+    </method>
+    <method name="Connect">
+      <arg name="devicePath" type="s" direction="in"/>
+    </method>
+    <method name="Disconnect">
+      <arg name="devicePath" type="s" direction="in"/>
+    </method>
+  </interface>
+</node>

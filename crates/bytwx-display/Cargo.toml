@@ -1,0 +1,16 @@
+[package]
+name = "bytwx-display"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bytwx-displayd"
+path = "src/bin/displayd.rs"
+
+[dependencies]
+bytwx-log = { path = "../bytwx-log" }
+zbus.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true

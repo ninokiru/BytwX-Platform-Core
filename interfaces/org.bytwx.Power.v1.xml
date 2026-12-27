@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.bytwx.Power.v1 — battery state + logind session actions (M4.2/M4.9). STABLE -->
+<node name="/org/bytwx/Power">
+  <interface name="org.bytwx.Power.v1">
+    <method name="Refresh"/>
+    <method name="Suspend"/>
+    <method name="Reboot"/>
+    <method name="Shutdown"/>
+    <property name="BatteryPercent" type="u" access="read"/>
+    <property name="BatteryStatus" type="s" access="read"/>
+    <property name="OnBattery" type="b" access="read"/>
+    <signal name="StateChanged">
+      <arg name="percent" type="u"/>
+      <arg name="status" type="s"/>
+      <arg name="onBattery" type="b"/>
+    </signal>
+  </interface>
+</node>

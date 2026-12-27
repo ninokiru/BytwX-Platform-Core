@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.bytwx.Network.v1 — NetworkManager bridge (M4.4). STABLE -->
+<node name="/org/bytwx/Network">
+  <interface name="org.bytwx.Network.v1">
+    <method name="Devices">
+      <arg name="devices" type="av" direction="out"/>
+    </method>
+    <method name="WirelessEnabled">
+      <arg name="enabled" type="b" direction="out"/>
+    </method>
+    <method name="Scan">
+      <arg name="interface" type="s" direction="in"/>
+      <arg name="accessPoints" type="av" direction="out"/>
+    </method>
+    <method name="ActivateSaved">
+      <arg name="connectionPath" type="s" direction="in"/>
+      <arg name="devicePath" type="s" direction="in"/>
+    </method>
+    <method name="ConnectWifi">
+      <arg name="devicePath" type="s" direction="in"/>
+      <arg name="apPath" type="s" direction="in"/>
+      <arg name="ssid" type="s" direction="in"/>
+      <arg name="password" type="s" direction="in"/>
+    </method>
+    <method name="SavedConnections">
+      <arg name="connections" type="ao" direction="out"/>
+    </method>
+  </interface>
+</node>

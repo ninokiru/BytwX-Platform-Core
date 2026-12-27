@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.bytwx.Storage.v1 — mounts + UDisks2 mount/unmount (M4.8). STABLE -->
+<node name="/org/bytwx/Storage">
+  <interface name="org.bytwx.Storage.v1">
+    <method name="Mounts">
+      <arg name="mounts" type="av" direction="out"/>
+    </method>
+    <method name="BlockDevices">
+      <arg name="devices" type="as" direction="out"/>
+    </method>
+    <method name="Mount">
+      <arg name="blockPath" type="s" direction="in"/>
+      <arg name="mountPoint" type="s" direction="out"/>
+    </method>
+    <method name="Unmount">
+      <arg name="blockPath" type="s" direction="in"/>
+    </method>
+  </interface>
+</node>

@@ -1,0 +1,25 @@
+[Unit]
+Description=BytwX event hub
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bytwx-eventsd
+Restart=on-failure
+RestartSec=2
+
+# Hardening (M4.10): least privilege for a session daemon.
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=graphical-session.target

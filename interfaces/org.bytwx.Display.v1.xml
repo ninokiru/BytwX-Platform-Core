@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.bytwx.Display.v1 — brightness per backlight device (M4.3). STABLE.
+     DDC/external + night light gamma: planned (M1.2 §5), not stubbed. -->
+<node name="/org/bytwx/Display">
+  <interface name="org.bytwx.Display.v1">
+    <method name="GetBrightness">
+      <arg name="device" type="s" direction="in"/>
+      <arg name="percent" type="u" direction="out"/>
+    </method>
+    <method name="SetBrightness">
+      <arg name="device" type="s" direction="in"/>
+      <arg name="percent" type="u" direction="in"/>
+    </method>
+    <method name="Devices">
+      <arg name="devices" type="as" direction="out"/>
+    </method>
+  </interface>
+</node>

@@ -125,6 +125,102 @@ pub fn uptime() -> Result<u64, SysInfoError> {
     read_uptime()
 }
 
+// ---- M4.2: CPU usage sampling + thermal sensors --------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CpuTimes {
+    pub idle: u64,
+    pub total: u64,
+}
+
+/// Parse one /proc/stat aggregate line ("cpu  ...") or a per-core line.
+pub fn parse_cpu_times(line: &str) -> Result<CpuTimes, SysInfoError> {
+    let fields: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|f| f.parse::<u64>().ok())
+        .collect();
+    if fields.len() < 4 {
+        return Err(SysInfoError::Parse("cpu line too short".into()));
+    }
+    let idle = fields[3]; // idle + iowait excluded from busy; standard is idle+iowait
+    let iowait = fields.get(4).copied().unwrap_or(0);
+    Ok(CpuTimes {
+        idle: idle + iowait,
+        total: fields.iter().sum(),
+    })
+}
+
+/// Read the aggregate CPU line from /proc/stat.
+pub fn read_cpu_times() -> Result<CpuTimes, SysInfoError> {
+    let content = fs::read_to_string("/proc/stat")?;
+    content
+        .lines()
+        .find(|l| l.starts_with("cpu "))
+        .ok_or_else(|| SysInfoError::Parse("no aggregate cpu line".into()))
+        .and_then(parse_cpu_times)
+}
+
+/// Compute busy percentage between two samples. Returns None when no ticks
+/// elapsed (call again later) — callers must not fabricate a value.
+pub fn cpu_busy_percent(prev: CpuTimes, curr: CpuTimes) -> Option<u32> {
+    let total = curr.total.checked_sub(prev.total)?;
+    let idle = curr.idle.checked_sub(prev.idle)?;
+    if total == 0 {
+        return None;
+    }
+    Some((((total - idle) as f64 / total as f64) * 100.0).round() as u32)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThermalReading {
+    pub label: String,   // e.g. "coretemp Package id 0" or "acpitz"
+    pub millidegrees: i64,
+}
+
+/// Scan /sys/class/hwmon for temperature channels (label + tempN_input).
+pub fn read_thermals() -> Vec<ThermalReading> {
+    read_thermals_at(Path::new("/sys/class/hwmon"))
+}
+
+pub fn read_thermals_at(root: &Path) -> Vec<ThermalReading> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let chip = entry.path();
+        let chip_name = fs::read_to_string(chip.join("name"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let Ok(files) = fs::read_dir(&chip) else { continue };
+        for f in files.flatten() {
+            let fname = f.file_name().to_string_lossy().to_string();
+            if !fname.starts_with("temp") || !fname.ends_with("_input") {
+                continue;
+            }
+            let Ok(milli) = read_u64(&f.path()).map(|v| v as i64) else { continue };
+            if milli == 0 {
+                continue;
+            }
+            let idx = fname.trim_end_matches("_input").to_string();
+            let label_file = chip.join(format!("{idx}_label"));
+            let label = fs::read_to_string(label_file)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            out.push(ThermalReading {
+                label: if label.is_empty() {
+                    if chip_name.is_empty() { idx } else { format!("{chip_name} {idx}") }
+                } else {
+                    format!("{chip_name} {label}")
+                },
+                millidegrees: milli,
+            });
+        }
+    }
+    out
+}
+
 /// Returns (MemTotal, MemAvailable) in KiB.
 fn read_meminfo() -> (u64, u64) {
     let content = fs::read_to_string("/proc/meminfo").unwrap_or_default();
@@ -175,6 +271,38 @@ mod tests {
             "CoreCount", "MemoryTotalKib", "MemoryAvailableKib", "UptimeSeconds",
         ] {
             assert!(m.contains_key(k), "missing {k}");
+        }
+    }
+
+    #[test]
+    fn cpu_times_parse_and_percent() {
+        let a = parse_cpu_times("cpu  100 0 100 800 100 0 0 0 0 0").unwrap();
+        // idle = 800 + 100(iowait) = 900, total = 1100
+        assert_eq!(a.idle, 900);
+        assert_eq!(a.total, 1100);
+        let b = parse_cpu_times("cpu  150 0 150 800 100 0 0 0 0 0").unwrap();
+        // delta: total 300, idle 0 → 100% busy
+        assert_eq!(cpu_busy_percent(a, b), Some(100));
+    }
+
+    #[test]
+    fn cpu_percent_none_when_no_ticks_elapsed() {
+        let a = parse_cpu_times("cpu  100 0 100 800 100 0 0 0 0 0").unwrap();
+        assert_eq!(cpu_busy_percent(a.clone(), a), None, "same sample → None");
+    }
+
+    #[test]
+    fn cpu_times_real_proc_stat() {
+        let t = read_cpu_times().expect("proc/stat on Linux CI");
+        assert!(t.total > t.idle, "total includes idle");
+    }
+
+    #[test]
+    fn thermals_scan_does_not_panic() {
+        // Real scan on CI; shape check only (no temperature guarantees in VMs).
+        let readings = read_thermals();
+        for r in readings {
+            assert!(r.millidegrees > 0);
         }
     }
 }

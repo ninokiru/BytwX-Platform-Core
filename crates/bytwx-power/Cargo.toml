@@ -1,0 +1,16 @@
+[package]
+name = "bytwx-power"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bytwx-powerd"
+path = "src/bin/powerd.rs"
+
+[dependencies]
+bytwx-log = { path = "../bytwx-log" }
+zbus.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
