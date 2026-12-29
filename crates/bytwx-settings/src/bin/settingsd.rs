@@ -55,9 +55,9 @@ impl SettingsIface {
 
     fn get_all(&self) -> Result<HashMap<String, Value>, zbus::fdo::Error> {
         // Snapshot keys first to avoid holding the lock while iterating.
-        let keys: Vec<String> = self.state.lock().unwrap().keys().map(String::from).collect();
+        let keys: Vec<String> = self.state.lock().unwrap_or_else(|e| e.into_inner()).keys().map(String::from).collect();
         let mut out = HashMap::new();
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         for key in keys {
             if let Some(v) = state.get(&key) {
                 out.insert(key, v.clone().into());
