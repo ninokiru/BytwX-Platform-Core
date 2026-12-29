@@ -11,7 +11,10 @@ pub fn init() {
     let filter = EnvFilter::builder()
         .with_default_directive(LevelFilter::INFO.into())
         .from_env_lossy();
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .try_init()
+        .ok(); // ignore double-init (safe in tests)
 }
 
 /// Record a security-relevant event. Never include secret values in `detail`.

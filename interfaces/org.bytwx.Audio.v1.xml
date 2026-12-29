@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.bytwx.Audio.v1 — audio volume/mute via pactl interim backend (M4.7). STABLE.
+     Native PipeWire API is the planned replacement; interface stays stable. -->
+<node name="/org/bytwx/Audio">
+  <interface name="org.bytwx.Audio.v1">
+    <method name="Volume">
+      <arg name="percent" type="u" direction="out"/>
+    </method>
+    <method name="SetVolume">
+      <arg name="percent" type="u" direction="in"/>
+    </method>
+    <method name="Muted">
+      <arg name="muted" type="b" direction="out"/>
+    </method>
+    <method name="SetMuted">
+      <arg name="muted" type="b" direction="in"/>
+    </method>
+    <method name="DefaultSink">
+      <arg name="sink" type="s" direction="out"/>
+    </method>
+  </interface>
+</node>

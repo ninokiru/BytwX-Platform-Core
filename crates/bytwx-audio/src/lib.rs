@@ -61,14 +61,19 @@ pub fn parse_volume_percent(line: &str) -> Result<u32, AudioError> {
 
 /// Parse muted state from get-sink-mute output ("Mute: yes|no").
 pub fn parse_muted(line: &str) -> Result<bool, AudioError> {
-    let lower = line.to_lowercase();
-    if lower.contains("yes") {
-        return Ok(true);
+    // Match only the "Mute: yes/no" field, not substrings in other output.
+    for l in line.lines() {
+        let l = l.trim();
+        if l.starts_with("Mute:") {
+            let val = l.strip_prefix("Mute:").unwrap_or("").trim();
+            return match val {
+                "yes" => Ok(true),
+                "no" => Ok(false),
+                _ => Err(AudioError::Parse(format!("unexpected mute value: {val}"))),
+            };
+        }
     }
-    if lower.contains("no") {
-        return Ok(false);
-    }
-    Err(AudioError::Parse("no mute state".into()))
+    Err(AudioError::Parse("no Mute: line found".into()))
 }
 
 /// Default sink volume (0-100).

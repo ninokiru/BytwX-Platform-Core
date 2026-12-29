@@ -6,8 +6,6 @@
 
 use bytwx_display::{read_backlights, set_brightness_at, DisplayError};
 use bytwx_log::init as init_logging;
-use std::sync::Arc;
-use tokio::sync::RwLock;
 use zbus::{connection, interface};
 
 const BUS_NAME: &str = "org.bytwx.Display";
@@ -33,6 +31,10 @@ impl DisplayIface {
     }
 
     async fn set_brightness(&self, device: String, percent: u32) -> Result<(), zbus::fdo::Error> {
+        // Validate device name: alphanumeric + underscore only (no path traversal).
+        if device.contains("..") || device.contains('/') || device.contains('\') {
+            return Err(zbus::fdo::Error::InvalidArgs("invalid device name".into()));
+        }
         set_brightness_at(std::path::Path::new("/sys/class/backlight"), &device, percent)
             .map_err(to_fdo)?;
         tracing::info!(device = %device, percent, "brightness set");

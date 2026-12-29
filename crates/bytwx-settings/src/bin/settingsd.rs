@@ -40,7 +40,7 @@ impl SettingsIface {
         let json: serde_json::Value = serde_json::to_value(&value)
             .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?;
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.set(&key, json);
             state
                 .save(&self.path)
@@ -81,10 +81,13 @@ fn default_path() -> PathBuf {
     }
     let config = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            let home = std::env::var("HOME").unwrap_or_default();
-            PathBuf::from(home).join(".config")
-        });
+        .ok()
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var("HOME").ok().filter(|h| !h.is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+        })
+        .unwrap_or_else(|| PathBuf::from("/tmp/bytwx-config"));
     config.join("bytwx").join("settings.json")
 }
 
