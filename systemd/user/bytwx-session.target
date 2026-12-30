@@ -1,0 +1,19 @@
+[Unit]
+Description=BytwX Desktop Session Daemons
+# Bundle start for all platform daemons, started by the session entry
+# (bytwx-session) — the single point that makes daemon failure VISIBLE.
+#
+# Core daemons are Requires=: if one fails to activate, starting this
+# target fails, and the session script logs the failed units instead of
+# silently continuing (audit finding P1: `|| true` start loops hid dead
+# daemons). The shell degrades gracefully (fail-closed QoS per daemon).
+Requires=bytwx-settingsd.service bytwx-eventsd.service bytwx-powerd.service bytwx-audiod.service bytwx-sysinfod.service
+
+# Hardware-dependent daemons: start when available, never block the
+# session when the backing hardware/subsystem is absent.
+Wants=bytwx-displayd.service bytwx-networkd.service bytwx-bluetoothd.service bytwx-storaged.service
+
+After=graphical-session.target
+
+[Install]
+WantedBy=graphical-session.target
