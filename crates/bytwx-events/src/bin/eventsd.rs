@@ -52,6 +52,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
 
-    std::thread::sleep(std::time::Duration::MAX);
+    futures_util::future::pending::<()>().await;
     Ok(())
 }

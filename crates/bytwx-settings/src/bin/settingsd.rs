@@ -156,8 +156,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
 
-    // Block until the connection closes.
-    std::thread::sleep(std::time::Duration::MAX);
+    // Park the async task forever; never block the tokio runtime thread with
+    // thread::sleep, or the connection executor stops serving requests.
+    futures_util::future::pending::<()>().await;
     drop(conn);
     Ok(())
 }
