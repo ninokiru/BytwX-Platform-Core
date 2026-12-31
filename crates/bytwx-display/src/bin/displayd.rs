@@ -32,11 +32,15 @@ impl DisplayIface {
 
     async fn set_brightness(&self, device: String, percent: u32) -> Result<(), zbus::fdo::Error> {
         // Validate device name: alphanumeric + underscore only (no path traversal).
-        if device.contains("..") || device.contains('/') || device.contains('\') {
+        if device.contains("..") || device.contains('/') || device.contains('\\') {
             return Err(zbus::fdo::Error::InvalidArgs("invalid device name".into()));
         }
-        set_brightness_at(std::path::Path::new("/sys/class/backlight"), &device, percent)
-            .map_err(to_fdo)?;
+        set_brightness_at(
+            std::path::Path::new("/sys/class/backlight"),
+            &device,
+            percent,
+        )
+        .map_err(to_fdo)?;
         tracing::info!(device = %device, percent, "brightness set");
         Ok(())
     }
@@ -57,8 +61,8 @@ impl DisplayIface {
         let path = std::path::PathBuf::from("/sys/class/drm")
             .join(connector)
             .join("modes");
-        let content = std::fs::read_to_string(&path)
-            .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
+        let content =
+            std::fs::read_to_string(&path).map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
         Ok(content
             .lines()
             .map(|l| l.trim().to_string())
@@ -90,7 +94,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, DisplayIface)?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())

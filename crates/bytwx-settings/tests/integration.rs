@@ -52,7 +52,7 @@ async fn daemon_death_is_observed_as_typed_error() {
 
     // Daemon alive: set works.
     proxy
-        .call::<_, _, ()>("Set", (&"k".to_string(), &zbus::zvariant::Value::from(1u32)))
+        .call::<_, _, ()>("Set", &("k", &zbus::zvariant::Value::from(1u32)))
         .await
         .expect("Set works while daemon lives");
 
@@ -61,16 +61,14 @@ async fn daemon_death_is_observed_as_typed_error() {
     std::thread::sleep(Duration::from_millis(400));
 
     // The name disappears from the bus.
-    let still_there = conn
-        .name_has_owner("org.bytwx.Settings")
-        .await
-        .unwrap_or(true);
+    let dbus = zbus::fdo::DBusProxy::new(&conn).await.expect("dbus proxy");
+    let bus_name = zbus::names::BusName::try_from("org.bytwx.Settings").expect("valid bus name");
+    let still_there = dbus.name_has_owner(bus_name).await.unwrap_or(true);
     assert!(!still_there, "daemon death must release the bus name");
 
     // A call now fails as a typed D-Bus error (ServiceUnknown), not a hang
     // or a fabricated success.
-    let result: Result<zbus::zvariant::OwnedValue, _> =
-        proxy.call("Get", (&"k".to_string(),)).await;
+    let result: Result<zbus::zvariant::OwnedValue, _> = proxy.call("Get", &("k",)).await;
     assert!(result.is_err(), "Get after daemon death must error");
 }
 
@@ -123,13 +121,11 @@ async fn settings_roundtrip_and_changed_signal() {
 
     // Set then Get round-trip.
     proxy
-        .call::<_, _, ()>("Set", (&"theme.mode".to_string(), &zbus::zvariant::Value::from("dark")))
+        .call::<_, _, ()>("Set", &("theme.mode", &zbus::zvariant::Value::from("dark")))
         .await
         .expect("Set call");
-    let value: zbus::zvariant::OwnedValue = proxy
-        .call("Get", (&"theme.mode".to_string(),))
-        .await
-        .expect("Get call");
+    let value: zbus::zvariant::OwnedValue =
+        proxy.call("Get", &("theme.mode",)).await.expect("Get call");
     let s: String = value.try_into().expect("value is string");
     assert_eq!(s, "dark");
 
@@ -141,10 +137,8 @@ async fn settings_roundtrip_and_changed_signal() {
     assert_eq!(key, "theme.mode");
 
     // GetAll contains the key.
-    let all: std::collections::HashMap<String, zbus::zvariant::OwnedValue> = proxy
-        .call("GetAll", ())
-        .await
-        .expect("GetAll call");
+    let all: std::collections::HashMap<String, zbus::zvariant::OwnedValue> =
+        proxy.call("GetAll", &()).await.expect("GetAll call");
     assert!(all.contains_key("theme.mode"));
 
     std::fs::remove_dir_all(&tmp).ok();

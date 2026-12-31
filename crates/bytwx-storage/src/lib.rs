@@ -13,9 +13,27 @@ pub struct Mount {
 
 /// Parse /proc/mounts content, filtering virtual filesystems.
 pub fn parse_mounts(content: &str) -> Vec<Mount> {
-    let virtual_fs = ["proc", "sysfs", "devpts", "tmpfs", "cgroup", "cgroup2",
-        "securityfs", "debugfs", "tracefs", "pstore", "bpf", "configfs",
-        "fusectl", "hugetlbfs", "mqueue", "nsfs", "ramfs", "overlay", "squashfs"];
+    let virtual_fs = [
+        "proc",
+        "sysfs",
+        "devpts",
+        "tmpfs",
+        "cgroup",
+        "cgroup2",
+        "securityfs",
+        "debugfs",
+        "tracefs",
+        "pstore",
+        "bpf",
+        "configfs",
+        "fusectl",
+        "hugetlbfs",
+        "mqueue",
+        "nsfs",
+        "ramfs",
+        "overlay",
+        "squashfs",
+    ];
     content
         .lines()
         .filter_map(|line| {
@@ -27,7 +45,8 @@ pub fn parse_mounts(content: &str) -> Vec<Mount> {
                 return None;
             }
             // systemd-1 mount lines and swap entries have odd shapes; keep devfs.
-            if mount_point.starts_with("/proc") || mount_point.starts_with("/sys")
+            if mount_point.starts_with("/proc")
+                || mount_point.starts_with("/sys")
                 || mount_point.starts_with("/dev") && !mount_point.starts_with("/dev/media")
             {
                 return None;
@@ -62,7 +81,10 @@ mod tests {
         assert_eq!(mounts.len(), 3, "virtual fs filtered: {mounts:?}");
         assert_eq!(mounts[0].device, "nvme0n1p2");
         assert_eq!(mounts[0].mount_point, "/");
-        assert_eq!(mounts[2].mount_point, "/media/user/My Drive", "octal space decoded");
+        assert_eq!(
+            mounts[2].mount_point, "/media/user/My Drive",
+            "octal space decoded"
+        );
     }
 
     #[test]

@@ -14,6 +14,39 @@ use zbus::{connection, interface, zvariant::Value};
 const BUS_NAME: &str = "org.bytwx.Settings";
 const OBJECT_PATH: &str = "/org/bytwx/Settings";
 
+/// Convert a persisted JSON value into a D-Bus variant value.
+/// D-Bus has no null type; JSON null is exposed as an empty string.
+fn json_to_value(v: &serde_json::Value) -> Value<'static> {
+    match v {
+        serde_json::Value::Null => Value::from(String::new()),
+        serde_json::Value::Bool(b) => Value::from(*b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                if let Ok(small) = i32::try_from(i) {
+                    Value::from(small)
+                } else {
+                    Value::from(i)
+                }
+            } else if let Some(u) = n.as_u64() {
+                Value::from(u)
+            } else {
+                Value::from(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_json::Value::String(s) => Value::from(s.clone()),
+        serde_json::Value::Array(a) => {
+            Value::from(a.iter().map(json_to_value).collect::<Vec<Value<'static>>>())
+        }
+        serde_json::Value::Object(o) => {
+            let map: HashMap<String, Value<'static>> = o
+                .iter()
+                .map(|(k, v)| (k.clone(), json_to_value(v)))
+                .collect();
+            Value::from(map)
+        }
+    }
+}
+
 struct SettingsIface {
     state: Arc<Mutex<Settings>>,
     path: PathBuf,
@@ -21,22 +54,22 @@ struct SettingsIface {
 
 #[interface(name = "org.bytwx.Settings.v1")]
 impl SettingsIface {
-    fn get(&self, key: &str) -> Result<Value, zbus::fdo::Error> {
+    fn get(&self, key: &str) -> Result<Value<'_>, zbus::fdo::Error> {
         self.state
             .lock()
             .unwrap()
             .get(key)
-            .cloned()
-            .map(|v| v.into())
+            .map(json_to_value)
             .ok_or_else(|| zbus::fdo::Error::UnknownObject(key.to_string()))
     }
 
-    fn set(
+    async fn set(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
         key: String,
-        value: Value,
+        value: zbus::zvariant::OwnedValue,
     ) -> Result<(), zbus::fdo::Error> {
+        let value: Value<'static> = value.into();
         let json: serde_json::Value = serde_json::to_value(&value)
             .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?;
         {
@@ -48,26 +81,37 @@ impl SettingsIface {
         }
         emitter
             .changed(&key, &value)
+            .await
             .map_err(zbus::fdo::Error::ZBus)?;
         tracing::info!(key = %key, "settings changed");
         Ok(())
     }
 
-    fn get_all(&self) -> Result<HashMap<String, Value>, zbus::fdo::Error> {
+    fn get_all(&self) -> Result<HashMap<String, Value<'_>>, zbus::fdo::Error> {
         // Snapshot keys first to avoid holding the lock while iterating.
-        let keys: Vec<String> = self.state.lock().unwrap_or_else(|e| e.into_inner()).keys().map(String::from).collect();
+        let keys: Vec<String> = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .map(String::from)
+            .collect();
         let mut out = HashMap::new();
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         for key in keys {
             if let Some(v) = state.get(&key) {
-                out.insert(key, v.clone().into());
+                out.insert(key, json_to_value(v));
             }
         }
         Ok(out)
     }
 
     #[zbus(signal)]
-    async fn changed(signal_ctxt: &SignalEmitter<'_>, key: &str, value: &Value) -> zbus::Result<()>;
+    async fn changed(
+        signal_ctxt: &SignalEmitter<'_>,
+        key: &str,
+        value: &Value<'_>,
+    ) -> zbus::Result<()>;
 
     #[zbus(property)]
     fn schema_version(&self) -> u32 {
@@ -84,14 +128,17 @@ fn default_path() -> PathBuf {
         .ok()
         .filter(|p| p.is_absolute())
         .or_else(|| {
-            std::env::var("HOME").ok().filter(|h| !h.is_empty())
+            std::env::var("HOME")
+                .ok()
+                .filter(|h| !h.is_empty())
                 .map(|h| PathBuf::from(h).join(".config"))
         })
         .unwrap_or_else(|| PathBuf::from("/tmp/bytwx-config"));
     config.join("bytwx").join("settings.json")
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     let path = default_path();
     let state = Arc::new(Mutex::new(Settings::load(&path)?));
@@ -106,7 +153,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 path: path.clone(),
             },
         )?
-        .build()?;
+        .build()
+        .await?;
 
     // Block until the connection closes.
     std::thread::sleep(std::time::Duration::MAX);

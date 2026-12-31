@@ -26,10 +26,7 @@ trait BluezObjectManager {
     >;
 }
 
-#[proxy(
-    interface = "org.bluez.Adapter1",
-    default_service = "org.bluez"
-)]
+#[proxy(interface = "org.bluez.Adapter1", default_service = "org.bluez")]
 trait BluezAdapter {
     #[zbus(property)]
     fn powered(&self) -> zbus::Result<bool>;
@@ -38,10 +35,7 @@ trait BluezAdapter {
     fn set_powered(&self, powered: bool) -> zbus::Result<()>;
 }
 
-#[proxy(
-    interface = "org.bluez.Device1",
-    default_service = "org.bluez"
-)]
+#[proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
 trait BluezDevice {
     fn connect(&self) -> zbus::Result<()>;
     fn disconnect(&self) -> zbus::Result<()>;
@@ -111,9 +105,7 @@ impl BluetoothIface {
     }
 
     /// Known devices: name, paired, connected.
-    async fn devices(
-        &self,
-    ) -> Result<Vec<zvariant::Value<'_>>, zbus::fdo::Error> {
+    async fn devices(&self) -> Result<Vec<zvariant::Value<'_>>, zbus::fdo::Error> {
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let objects = BluezObjectManagerProxy::new(&sys)
             .await
@@ -138,12 +130,13 @@ impl BluetoothIface {
                 .get("Connected")
                 .and_then(|v| v.downcast_ref::<bool>().ok())
                 .unwrap_or(false);
-            out.push(zvariant::Value::from(serde_json::json!({
-                "path": path.to_string(),
-                "name": name,
-                "paired": paired,
-                "connected": connected,
-            })));
+            let mut map: std::collections::HashMap<String, zvariant::Value<'static>> =
+                std::collections::HashMap::new();
+            map.insert("path".to_string(), zvariant::Value::from(path.to_string()));
+            map.insert("name".to_string(), zvariant::Value::from(name));
+            map.insert("paired".to_string(), zvariant::Value::from(paired));
+            map.insert("connected".to_string(), zvariant::Value::from(connected));
+            out.push(zvariant::Value::from(map));
         }
         Ok(out)
     }
@@ -179,7 +172,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, BluetoothIface)?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())

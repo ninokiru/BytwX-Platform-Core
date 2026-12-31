@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SysInfo {
@@ -40,7 +41,10 @@ impl SysInfo {
         m.insert("CpuModel".into(), self.cpu_model.clone());
         m.insert("CoreCount".into(), self.core_count.to_string());
         m.insert("MemoryTotalKib".into(), self.memory_total_kib.to_string());
-        m.insert("MemoryAvailableKib".into(), self.memory_available_kib.to_string());
+        m.insert(
+            "MemoryAvailableKib".into(),
+            self.memory_available_kib.to_string(),
+        );
         m.insert("UptimeSeconds".into(), self.uptime_seconds.to_string());
         m
     }
@@ -71,6 +75,14 @@ impl From<std::io::Error> for SysInfoError {
 
 fn read_trimmed(path: &str) -> Result<String, SysInfoError> {
     Ok(fs::read_to_string(path)?.trim().to_string())
+}
+
+/// Read a single unsigned integer from a sysfs/proc file (trimmed).
+fn read_u64(path: &Path) -> Result<u64, SysInfoError> {
+    fs::read_to_string(path)?
+        .trim()
+        .parse::<u64>()
+        .map_err(|e| SysInfoError::Parse(format!("{}: {e}", path.display())))
 }
 
 fn read_hostname() -> Result<String, SysInfoError> {
@@ -174,7 +186,7 @@ pub fn cpu_busy_percent(prev: CpuTimes, curr: CpuTimes) -> Option<u32> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThermalReading {
-    pub label: String,   // e.g. "coretemp Package id 0" or "acpitz"
+    pub label: String, // e.g. "coretemp Package id 0" or "acpitz"
     pub millidegrees: i64,
 }
 
@@ -193,13 +205,17 @@ pub fn read_thermals_at(root: &Path) -> Vec<ThermalReading> {
         let chip_name = fs::read_to_string(chip.join("name"))
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
-        let Ok(files) = fs::read_dir(&chip) else { continue };
+        let Ok(files) = fs::read_dir(&chip) else {
+            continue;
+        };
         for f in files.flatten() {
             let fname = f.file_name().to_string_lossy().to_string();
             if !fname.starts_with("temp") || !fname.ends_with("_input") {
                 continue;
             }
-            let Ok(milli) = read_u64(&f.path()).map(|v| v as i64) else { continue };
+            let Ok(milli) = read_u64(&f.path()).map(|v| v as i64) else {
+                continue;
+            };
             if milli == 0 {
                 continue;
             }
@@ -210,7 +226,11 @@ pub fn read_thermals_at(root: &Path) -> Vec<ThermalReading> {
                 .unwrap_or_default();
             out.push(ThermalReading {
                 label: if label.is_empty() {
-                    if chip_name.is_empty() { idx } else { format!("{chip_name} {idx}") }
+                    if chip_name.is_empty() {
+                        idx
+                    } else {
+                        format!("{chip_name} {idx}")
+                    }
                 } else {
                     format!("{chip_name} {label}")
                 },
@@ -267,8 +287,14 @@ mod tests {
         let info = SysInfo::default();
         let m = info.as_map();
         for k in [
-            "Hostname", "KernelVersion", "OsName", "CpuModel",
-            "CoreCount", "MemoryTotalKib", "MemoryAvailableKib", "UptimeSeconds",
+            "Hostname",
+            "KernelVersion",
+            "OsName",
+            "CpuModel",
+            "CoreCount",
+            "MemoryTotalKib",
+            "MemoryAvailableKib",
+            "UptimeSeconds",
         ] {
             assert!(m.contains_key(k), "missing {k}");
         }

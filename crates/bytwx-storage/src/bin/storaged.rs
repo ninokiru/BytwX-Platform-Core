@@ -7,6 +7,7 @@
 use bytwx_log::init as init_logging;
 use bytwx_polkit::{check_authorization, Authorization};
 use bytwx_storage::read_mounts;
+use std::collections::HashMap;
 use zbus::proxy;
 use zbus::{connection, interface, zvariant};
 
@@ -54,11 +55,14 @@ impl StorageIface {
         Ok(mounts
             .into_iter()
             .map(|m| {
-                zvariant::Value::from(serde_json::json!({
-                    "device": m.device,
-                    "mountPoint": m.mount_point,
-                    "fsType": m.fs_type,
-                }))
+                let mut map: HashMap<String, zvariant::Value<'static>> = HashMap::new();
+                map.insert("device".to_string(), zvariant::Value::from(m.device));
+                map.insert(
+                    "mountPoint".to_string(),
+                    zvariant::Value::from(m.mount_point),
+                );
+                map.insert("fsType".to_string(), zvariant::Value::from(m.fs_type));
+                zvariant::Value::from(map)
             })
             .collect())
     }
@@ -86,10 +90,13 @@ impl StorageIface {
     /// Polkit-checked with the ORIGINAL caller's identity (SECURITY.md §3).
     async fn mount(
         &self,
-        #[zbus(message_header)] header: zbus::message::Header<'_>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
         block_path: String,
     ) -> Result<String, zbus::fdo::Error> {
-        let caller = header.sender().map_err(zbus::fdo::Error::ZBus)?.to_string();
+        let caller = header
+            .sender()
+            .ok_or_else(|| zbus::fdo::Error::Failed("missing caller identity".into()))?
+            .to_string();
         match check_authorization(&self.session, &caller, "org.bytwx.Storage.Mount").await {
             Authorization::Allowed => {}
             Authorization::Denied => {
@@ -111,10 +118,13 @@ impl StorageIface {
 
     async fn unmount(
         &self,
-        #[zbus(message_header)] header: zbus::message::Header<'_>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
         block_path: String,
     ) -> Result<(), zbus::fdo::Error> {
-        let caller = header.sender().map_err(zbus::fdo::Error::ZBus)?.to_string();
+        let caller = header
+            .sender()
+            .ok_or_else(|| zbus::fdo::Error::Failed("missing caller identity".into()))?
+            .to_string();
         match check_authorization(&self.session, &caller, "org.bytwx.Storage.Unmount").await {
             Authorization::Allowed => {}
             Authorization::Denied => {
@@ -146,7 +156,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, StorageIface { session })?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())

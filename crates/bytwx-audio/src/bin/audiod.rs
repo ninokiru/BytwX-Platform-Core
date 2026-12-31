@@ -50,7 +50,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, AudioIface)?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())

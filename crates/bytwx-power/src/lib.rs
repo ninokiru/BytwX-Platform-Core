@@ -66,10 +66,8 @@ pub fn read_power_state_at(root: &Path) -> PowerState {
     state
 }
 
-fn read_u64(p: &Path) -> Result<u64, std::num::ParseIntError> {
-    std::fs::read_to_string(p)?
-        .trim()
-        .parse::<u64>()
+fn read_u64(p: &Path) -> Option<u64> {
+    std::fs::read_to_string(p).ok()?.trim().parse::<u64>().ok()
 }
 
 /// Aggregate battery percentage across devices (mean, or 100 when none).

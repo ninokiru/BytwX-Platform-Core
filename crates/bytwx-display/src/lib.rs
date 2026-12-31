@@ -17,6 +17,7 @@ pub struct BacklightDevice {
 #[derive(Debug)]
 pub enum DisplayError {
     Io(std::io::Error),
+    Parse(String),
     NoDevices,
 }
 
@@ -24,6 +25,7 @@ impl std::fmt::Display for DisplayError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DisplayError::Io(e) => write!(f, "io error: {e}"),
+            DisplayError::Parse(s) => write!(f, "parse error: {s}"),
             DisplayError::NoDevices => write!(f, "no backlight devices found"),
         }
     }
@@ -44,7 +46,10 @@ fn backlight_root() -> PathBuf {
 }
 
 fn read_u64(p: &Path) -> Result<u64, DisplayError> {
-    Ok(std::fs::read_to_string(p)?.trim().parse::<u64>()?)
+    std::fs::read_to_string(p)?
+        .trim()
+        .parse::<u64>()
+        .map_err(|e| DisplayError::Parse(format!("{}: {e}", p.display())))
 }
 
 /// Enumerate internal backlights with normalized 0-100 levels.
@@ -114,7 +119,9 @@ mod tests {
         fs::write(dev.join("max_brightness"), "100\n").unwrap();
         fs::write(dev.join("brightness"), "50\n").unwrap();
         assert_eq!(set_brightness_at(&dir, "bl", 150).unwrap(), 100);
-        assert_eq!(set_brightness_at(&dir, "bl", 999_u32.wrapping_add(0)).ok().is_some(), true);
+        assert!(set_brightness_at(&dir, "bl", 999_u32.wrapping_add(0))
+            .ok()
+            .is_some());
         fs::remove_dir_all(&dir).ok();
     }
 

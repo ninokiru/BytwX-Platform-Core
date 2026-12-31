@@ -15,14 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # rust-toolchain.toml pins 1.93 and lists rustfmt+clippy components, so
+      # rustup installs them automatically; the action only ensures rustup is
+      # present and caches the toolchain.
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Install D-Bus (integration test runtime)
         run: |
+          set -eo pipefail
           sudo apt-get update
           sudo apt-get install -y dbus
 
@@ -31,29 +33,44 @@ jobs:
       - name: Install pulse-utils (optional)
         run: sudo apt-get install -y pulse-utils || echo "::warning::pulse-utils unavailable"
 
+      - name: Toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+
       - name: Format
-        run: cargo fmt --all --check 2>&1 | tee fmt.log
+        run: |
+          set -eo pipefail
+          cargo fmt --all --check 2>&1 | tee fmt.log
 
       - name: Show format diff
         if: failure()
         run: head -80 fmt.log | sed 's/^/::error::/'
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee clippy.log
+        run: |
+          set -eo pipefail
+          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee clippy.log
 
       - name: Show clippy errors
         if: failure()
         run: grep -B1 -A3 "^error" clippy.log | head -80 | sed 's/^/::error::/' || echo "::error::no error lines matched"
 
       - name: Unit tests
-        run: cargo test --workspace --lib --bins 2>&1 | tee unittest.log
+        run: |
+          set -eo pipefail
+          cargo test --locked --workspace --lib --bins 2>&1 | tee unittest.log
 
       - name: Show unit test failures
         if: failure()
         run: grep -B2 -A10 "panicked|FAILED|test result" unittest.log | head -100 | sed 's/^/::error::/' || echo "::error::no matches"
 
       - name: Integration tests (real session bus)
-        run: dbus-run-session -- cargo test --workspace --tests 2>&1 | tee integration.log
+        run: |
+          set -eo pipefail
+          dbus-run-session -- cargo test --locked --workspace --tests 2>&1 | tee integration.log
 
       - name: Show integration failures
         if: failure()

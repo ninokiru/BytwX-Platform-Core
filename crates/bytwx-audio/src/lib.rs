@@ -97,7 +97,11 @@ pub fn set_default_sink_volume(percent: u32) -> Result<(), AudioError> {
 }
 
 pub fn set_default_sink_muted(muted: bool) -> Result<(), AudioError> {
-    pactl(&["set-sink-mute", "@DEFAULT_SINK@", if muted { "1" } else { "0" }])?;
+    pactl(&[
+        "set-sink-mute",
+        "@DEFAULT_SINK@",
+        if muted { "1" } else { "0" },
+    ])?;
     Ok(())
 }
 
@@ -112,7 +116,8 @@ mod tests {
 
     #[test]
     fn volume_percent_from_pactl_line() {
-        let line = "Volume: front-left: 45311 /  69% / -9.29 dB,   front-right: 45311 /  69% / -9.29 dB";
+        let line =
+            "Volume: front-left: 45311 /  69% / -9.29 dB,   front-right: 45311 /  69% / -9.29 dB";
         assert_eq!(parse_volume_percent(line).unwrap(), 69);
         let line2 = "Volume: front-left: 65536 / 100% / 0.00 dB";
         assert_eq!(parse_volume_percent(line2).unwrap(), 100);

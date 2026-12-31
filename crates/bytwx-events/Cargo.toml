@@ -13,3 +13,4 @@ bytwx-log = { path = "../bytwx-log" }
 zbus.workspace = true
 tracing.workspace = true
 serde.workspace = true
+tokio.workspace = true

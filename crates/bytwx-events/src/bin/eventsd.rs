@@ -16,7 +16,7 @@ struct EventsIface;
 impl EventsIface {
     /// Publish an event on a topic. Unknown topics are rejected so the bus
     /// surface stays auditable (MODULES.md §1).
-    fn publish(
+    async fn publish(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
         topic: String,
@@ -25,13 +25,15 @@ impl EventsIface {
         validate_topic(&topic).map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?;
         emitter
             .event(&topic, &payload)
+            .await
             .map_err(zbus::fdo::Error::ZBus)?;
         tracing::debug!(%topic, "event published");
         Ok(())
     }
 
     #[zbus(signal)]
-    async fn event(signal_ctxt: &SignalEmitter<'_>, topic: &str, payload: &str) -> zbus::Result<()>;
+    async fn event(signal_ctxt: &SignalEmitter<'_>, topic: &str, payload: &str)
+        -> zbus::Result<()>;
 
     /// List valid topics (for diagnostics and client capability checks).
     fn topics(&self) -> Vec<String> {
@@ -39,14 +41,16 @@ impl EventsIface {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("events daemon starting");
 
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, EventsIface)?
-        .build()?;
+        .build()
+        .await?;
 
     std::thread::sleep(std::time::Duration::MAX);
     Ok(())

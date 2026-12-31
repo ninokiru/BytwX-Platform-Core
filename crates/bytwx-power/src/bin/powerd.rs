@@ -81,13 +81,14 @@ struct PowerIface {
 
 #[interface(name = "org.bytwx.Power.v1")]
 impl PowerIface {
-    fn refresh(
+    async fn refresh(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), zbus::fdo::Error> {
         let snap = Snapshot::from_state(&read_power_state());
         emitter
             .state_changed(snap.percent, snap.status.as_str(), snap.on_battery)
+            .await
             .map_err(zbus::fdo::Error::ZBus)?;
         *self.snapshot.write().await = snap;
         Ok(())
@@ -115,7 +116,7 @@ impl PowerIface {
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
         let mgr = LoginManagerProxy::new(&conn)
             .await
-            .map_err(|e| zbus::fdo::Error::ZBus(e))?;
+            .map_err(zbus::fdo::Error::ZBus)?;
         mgr.suspend()
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))
@@ -127,7 +128,7 @@ impl PowerIface {
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
         let mgr = LoginManagerProxy::new(&conn)
             .await
-            .map_err(|e| zbus::fdo::Error::ZBus(e))?;
+            .map_err(zbus::fdo::Error::ZBus)?;
         mgr.reboot(false)
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))
@@ -139,7 +140,7 @@ impl PowerIface {
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
         let mgr = LoginManagerProxy::new(&conn)
             .await
-            .map_err(|e| zbus::fdo::Error::ZBus(e))?;
+            .map_err(zbus::fdo::Error::ZBus)?;
         mgr.power_off(false)
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))
@@ -179,7 +180,7 @@ impl PowerIface {
     /// Lid state from /proc/acpi/button/lid/*/state ("open"/"closed"),
     /// Ok(false) when no lid — desktops have none and that is honest.
     async fn lid_closed(&self) -> Result<bool, zbus::fdo::Error> {
-        let mut base = std::path::PathBuf::from("/proc/acpi/button/lid");
+        let base = std::path::PathBuf::from("/proc/acpi/button/lid");
         let mut found: Option<bool> = None;
         if let Ok(entries) = std::fs::read_dir(&base) {
             for e in entries.flatten() {
@@ -189,7 +190,6 @@ impl PowerIface {
                 }
             }
         }
-        base = std::path::PathBuf::from("/proc");
         Ok(found.unwrap_or(false))
     }
 
@@ -227,7 +227,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 snapshot: iface_state,
             },
         )?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())

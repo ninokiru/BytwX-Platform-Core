@@ -142,11 +142,22 @@ impl NetworkIface {
                 2 => "wifi",
                 _ => "other",
             };
-            out.push(zvariant::Value::from(serde_json::json!(DeviceInfo {
+            let info = DeviceInfo {
                 interface: dev.interface().await.map_err(to_fdo)?,
                 kind: kind.to_string(),
                 connected: dev.state().await.map_err(to_fdo)? == 100,
-            })));
+            };
+            let mut map: HashMap<String, zvariant::Value<'static>> = HashMap::new();
+            map.insert(
+                "interface".to_string(),
+                zvariant::Value::from(info.interface),
+            );
+            map.insert("kind".to_string(), zvariant::Value::from(info.kind));
+            map.insert(
+                "connected".to_string(),
+                zvariant::Value::from(info.connected),
+            );
+            out.push(zvariant::Value::from(map));
         }
         Ok(out)
     }
@@ -166,28 +177,31 @@ impl NetworkIface {
     }
 
     /// Scan and list visible access points for a Wi-Fi device.
-    async fn scan(&self, interface_name: String) -> Result<Vec<zvariant::Value<'_>>, zbus::fdo::Error> {
+    async fn scan(
+        &self,
+        interface_name: String,
+    ) -> Result<Vec<zvariant::Value<'_>>, zbus::fdo::Error> {
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
-        let wifi_path = mgr
-            .get_devices()
-            .await
-            .map_err(to_fdo)?
-            .into_iter()
-            .find(|p| {
-                let dev = futures_lite::future::block_on(async {
-                    let d = NmDeviceProxy::builder(&sys)
-                        .path(p.as_str())
-                        .ok()?
-                        .build()
-                        .await
-                        .ok()?;
-                    Some(d.interface().await.unwrap_or_default() == interface_name
-                        && d.device_type().await.unwrap_or(0) == 2)
-                });
-                dev.unwrap_or(false)
-            })
-            .ok_or_else(|| zbus::fdo::Error::UnknownObject(interface_name.clone()))?;
+        let mut wifi_path = None;
+        for p in mgr.get_devices().await.map_err(to_fdo)? {
+            let Ok(dev) = NmDeviceProxy::builder(&sys)
+                .path(p.as_str())
+                .map_err(to_fdo)?
+                .build()
+                .await
+            else {
+                continue;
+            };
+            if dev.interface().await.unwrap_or_default() == interface_name
+                && dev.device_type().await.unwrap_or(0) == 2
+            {
+                wifi_path = Some(p);
+                break;
+            }
+        }
+        let wifi_path =
+            wifi_path.ok_or_else(|| zbus::fdo::Error::UnknownObject(interface_name.clone()))?;
 
         let wifi = NmWirelessProxy::builder(&sys)
             .path(wifi_path.as_str())
@@ -221,18 +235,34 @@ impl NetworkIface {
         aps.sort_by(|a, b| b.strength.cmp(&a.strength));
         Ok(aps
             .into_iter()
-            .map(|ap| zvariant::Value::from(serde_json::value::to_raw_value(&ap).map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string())).map(zvariant::Value::from).unwrap_or_else(|_| zvariant::Value::from("")).into()))
+            .map(|ap| {
+                let mut map: HashMap<String, zvariant::Value<'static>> = HashMap::new();
+                map.insert("ssid".to_string(), zvariant::Value::from(ap.ssid));
+                map.insert(
+                    "strength".to_string(),
+                    zvariant::Value::from(u32::from(ap.strength)),
+                );
+                map.insert("secured".to_string(), zvariant::Value::from(ap.secured));
+                zvariant::Value::from(map)
+            })
             .collect())
     }
 
     /// Activate a saved connection on a device (known networks).
-    async fn activate_saved(&self, connection_path: String, device_path: String) -> Result<(), zbus::fdo::Error> {
+    async fn activate_saved(
+        &self,
+        connection_path: String,
+        device_path: String,
+    ) -> Result<(), zbus::fdo::Error> {
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
         mgr.activate_connection(
-            &zvariant::ObjectPath::try_from(connection_path).map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
-            &zvariant::ObjectPath::try_from(device_path).map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
-            &zvariant::ObjectPath::try_from("/").map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
+            &zvariant::ObjectPath::try_from(connection_path)
+                .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
+            &zvariant::ObjectPath::try_from(device_path)
+                .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
+            &zvariant::ObjectPath::try_from("/")
+                .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
         )
         .await
         .map_err(to_fdo)?;
@@ -255,26 +285,28 @@ impl NetworkIface {
         let mut ssid_map: HashMap<String, zvariant::Value> = HashMap::new();
         ssid_map.insert("ssid".into(), zvariant::Value::from(ssid.into_bytes()));
         ssid_map.insert("key-mgmt".into(), zvariant::Value::from("wpa-psk"));
-        wifi_settings.insert("802-11-wireless".into(), ssid_map.clone());
+        wifi_settings.insert("802-11-wireless".into(), ssid_map);
         let mut psk_map: HashMap<String, zvariant::Value> = HashMap::new();
         psk_map.insert("psk".into(), zvariant::Value::from(password));
         wifi_settings.insert("802-11-wireless-security".into(), psk_map);
-        wifi_settings.insert("802-11-wireless".into(), ssid_map);
 
         mgr.add_and_activate_connection(
             &wifi_settings,
-            &zvariant::ObjectPath::try_from(device_path).map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
-            &zvariant::ObjectPath::try_from(ap_path).map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
+            &zvariant::ObjectPath::try_from(device_path)
+                .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
+            &zvariant::ObjectPath::try_from(ap_path)
+                .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?,
         )
         .await
         .map_err(to_fdo)?;
         Ok(())
     }
 
-    async fn saved_connections(&self) -> Result<Vec<zvariant::ObjectPath<'_>>, zbus::fdo::Error> {
+    async fn saved_connections(&self) -> Result<Vec<String>, zbus::fdo::Error> {
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let settings = NmSettingsProxy::new(&sys).await.map_err(to_fdo)?;
-        settings.list_connections().await.map_err(to_fdo)
+        let paths = settings.list_connections().await.map_err(to_fdo)?;
+        Ok(paths.into_iter().map(|p| p.to_string()).collect())
     }
 }
 
@@ -286,7 +318,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, NetworkIface)?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())

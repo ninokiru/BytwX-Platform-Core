@@ -66,7 +66,7 @@ impl SysInfoIface {
     /// Aggregate CPU busy percent since the last sample tick (2s cadence).
     #[zbus(property)]
     async fn cpu_busy_percent(&self) -> u32 {
-        let prev = *self.cpu.read().await;
+        let prev = self.cpu.read().await.clone();
         bytwx_sysinfo::read_cpu_times()
             .ok()
             .and_then(|curr| cpu_busy_percent(prev, curr))
@@ -74,9 +74,7 @@ impl SysInfoIface {
     }
 
     /// Thermal readings as {label: millidegrees}.
-    async fn thermals(
-        &self,
-    ) -> Result<std::collections::HashMap<String, i64>, zbus::fdo::Error> {
+    async fn thermals(&self) -> Result<std::collections::HashMap<String, i64>, zbus::fdo::Error> {
         Ok(bytwx_sysinfo::read_thermals()
             .into_iter()
             .map(|t| (t.label, t.millidegrees))
@@ -107,7 +105,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, SysInfoIface { base, cpu })?
-        .build()?;
+        .build()
+        .await?;
 
     futures_util::future::pending::<()>().await;
     Ok(())
