@@ -161,9 +161,10 @@ async fn settings_roundtrip_and_changed_signal() {
 
     // Clean up daemon and print any stderr for debugging
     let _ = daemon.0.kill();
-    if let Ok(Some(mut stderr)) = daemon.0.stderr.as_mut().map(|s| std::io::BufReader::new(s)) {
+    if let Some(stderr) = daemon.0.stderr.take() {
+        let mut reader = std::io::BufReader::new(stderr);
         let mut out = String::new();
-        let _ = std::io::Read::read_to_string(&mut stderr, &mut out);
+        let _ = std::io::Read::read_to_string(&mut reader, &mut out);
         if !out.is_empty() {
             eprintln!("=== daemon stderr ===\n{}", out);
         }
