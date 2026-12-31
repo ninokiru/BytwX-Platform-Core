@@ -47,6 +47,52 @@ fn json_to_value(v: &serde_json::Value) -> Value<'static> {
     }
 }
 
+/// Convert a D-Bus variant value into a persisted JSON value.
+///
+/// We must NOT use `serde_json::to_value(&Value)` here: zvariant's `Serialize`
+/// impl for `Value` emits a two-field struct (`signature`, `value`) which
+/// serde_json turns into `{"signature":"s","value":"..."}` instead of the
+/// actual value. Walking the enum explicitly keeps the JSON representation
+/// identical to what `json_to_value` expects on the way back out.
+fn value_to_json(v: &Value<'_>) -> serde_json::Value {
+    use serde_json::Value as Json;
+    match v {
+        Value::U8(n) => Json::from(*n),
+        Value::Bool(b) => Json::from(*b),
+        Value::I16(n) => Json::from(*n),
+        Value::U16(n) => Json::from(*n),
+        Value::I32(n) => Json::from(*n),
+        Value::U32(n) => Json::from(*n),
+        Value::I64(n) => Json::from(*n),
+        Value::U64(n) => Json::from(*n),
+        Value::F64(n) => serde_json::Number::from_f64(*n)
+            .map(Json::Number)
+            .unwrap_or(Json::Null),
+        Value::Str(s) => Json::from(s.as_str()),
+        Value::Signature(s) => Json::from(s.to_string()),
+        Value::ObjectPath(p) => Json::from(p.to_string()),
+        Value::Value(inner) => value_to_json(inner),
+        Value::Array(a) => Json::Array(a.iter().map(value_to_json).collect()),
+        Value::Structure(s) => Json::Array(s.fields().iter().map(value_to_json).collect()),
+        Value::Dict(d) => {
+            let mut map = serde_json::Map::new();
+            for (k, val) in d.iter() {
+                let key = match k {
+                    Value::Str(s) => s.to_string(),
+                    Value::Signature(s) => s.to_string(),
+                    Value::ObjectPath(p) => p.to_string(),
+                    other => format!("{other:?}"),
+                };
+                map.insert(key, value_to_json(val));
+            }
+            Json::Object(map)
+        }
+        // Fd on unix / Maybe with gvariant: not representable in settings JSON.
+        #[allow(unreachable_patterns)]
+        _ => Json::Null,
+    }
+}
+
 struct SettingsIface {
     state: Arc<Mutex<Settings>>,
     path: PathBuf,
@@ -70,8 +116,7 @@ impl SettingsIface {
         value: zbus::zvariant::OwnedValue,
     ) -> Result<(), zbus::fdo::Error> {
         let value: Value<'static> = value.into();
-        let json: serde_json::Value = serde_json::to_value(&value)
-            .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?;
+        let json = value_to_json(&value);
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.set(&key, json);
@@ -161,4 +206,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     futures_util::future::pending::<()>().await;
     drop(conn);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn json_value_round_trip_for_scalars() {
+        for original in [json!("dark"), json!(true), json!(42), json!(-7), json!(2.5)] {
+            let dbus = json_to_value(&original);
+            assert_eq!(value_to_json(&dbus), original);
+        }
+    }
+
+    #[test]
+    fn json_value_round_trip_for_containers() {
+        let original = json!({"a": 1, "b": [true, "x", {"c": null}]});
+        let dbus = json_to_value(&original);
+        let back = value_to_json(&dbus);
+        // JSON null is mapped to an empty string on D-Bus (no null type).
+        assert_eq!(back["a"], json!(1));
+        assert_eq!(back["b"][0], json!(true));
+        assert_eq!(back["b"][1], json!("x"));
+        assert_eq!(back["b"][2]["c"], json!(""));
+    }
+
+    #[test]
+    fn string_value_is_not_wrapped_in_signature_struct() {
+        let v = Value::from("dark");
+        assert_eq!(value_to_json(&v), json!("dark"));
+    }
 }
