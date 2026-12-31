@@ -18,9 +18,9 @@ fn spawn_daemon(tmpdir: &std::path::Path) -> Daemon {
     let bin = env!("CARGO_BIN_EXE_bytwx-settingsd");
     let child = Command::new(bin)
         .env("BYTWX_SETTINGS_PATH", tmpdir.join("settings.json"))
-        .env("RUST_LOG", "info")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .env("RUST_LOG", "debug")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("spawn bytwx-settingsd");
     Daemon(child)
@@ -37,8 +37,16 @@ async fn daemon_death_is_observed_as_typed_error() {
 
     let tmp = std::env::temp_dir().join(format!("bytwx-it-die-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let daemon = spawn_daemon(&tmp);
-    std::thread::sleep(Duration::from_millis(500));
+    let mut daemon = spawn_daemon(&tmp);
+    // Give daemon more time to start and claim bus name
+    std::thread::sleep(Duration::from_millis(2000));
+    // Drain any startup output
+    if let Some(stderr) = daemon.0.stderr.take() {
+        let _ = std::io::copy(&mut std::io::BufReader::new(stderr), &mut std::io::sink());
+    }
+    if let Some(stdout) = daemon.0.stdout.take() {
+        let _ = std::io::copy(&mut std::io::BufReader::new(stdout), &mut std::io::sink());
+    }
 
     let conn = zbus::Connection::session().await.expect("session bus");
     let proxy = zbus::Proxy::new(
@@ -83,10 +91,17 @@ async fn settings_roundtrip_and_changed_signal() {
 
     let tmp = std::env::temp_dir().join(format!("bytwx-it-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let _daemon = spawn_daemon(&tmp);
+    let mut daemon = spawn_daemon(&tmp);
 
     // Allow the daemon to claim its bus name.
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(2000));
+    // Drain any startup output
+    if let Some(stderr) = daemon.0.stderr.take() {
+        let _ = std::io::copy(&mut std::io::BufReader::new(stderr), &mut std::io::sink());
+    }
+    if let Some(stdout) = daemon.0.stdout.take() {
+        let _ = std::io::copy(&mut std::io::BufReader::new(stdout), &mut std::io::sink());
+    }
 
     let conn = match zbus::Connection::session().await {
         Ok(c) => c,
@@ -112,8 +127,6 @@ async fn settings_roundtrip_and_changed_signal() {
     let signal_task = tokio::spawn(async move {
         if let Some(msg) = changed_stream.next().await {
             let body = msg.body();
-            // Debug: print signature
-            eprintln!("Signal signature: {:?}", body.signature());
             // The Changed signal carries (key, value) with signature 'sv'.
             // Use deserialize_unchecked to avoid strict signature matching.
             body.deserialize_unchecked::<(String, zbus::zvariant::OwnedValue)>()
@@ -146,5 +159,14 @@ async fn settings_roundtrip_and_changed_signal() {
         proxy.call("GetAll", &()).await.expect("GetAll call");
     assert!(all.contains_key("theme.mode"));
 
+    // Clean up daemon and print any stderr for debugging
+    let _ = daemon.0.kill();
+    if let Ok(Some(mut stderr)) = daemon.0.stderr.as_mut().map(|s| std::io::BufReader::new(s)) {
+        let mut out = String::new();
+        let _ = std::io::Read::read_to_string(&mut stderr, &mut out);
+        if !out.is_empty() {
+            eprintln!("=== daemon stderr ===\n{}", out);
+        }
+    }
     std::fs::remove_dir_all(&tmp).ok();
 }
