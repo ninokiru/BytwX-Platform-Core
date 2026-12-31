@@ -111,6 +111,7 @@ name = "bytwx-events"
 version = "0.1.0"
 dependencies = [
  "bytwx-log",
+ "futures-util",
  "serde",
  "tokio",
  "tracing",
