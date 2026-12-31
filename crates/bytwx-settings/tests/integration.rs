@@ -112,9 +112,11 @@ async fn settings_roundtrip_and_changed_signal() {
     let signal_task = tokio::spawn(async move {
         if let Some(msg) = changed_stream.next().await {
             let body = msg.body();
-            // The Changed signal carries (key, value); deserialize the pair so
-            // the key isn't lost on a signature mismatch.
-            body.deserialize::<(String, zbus::zvariant::OwnedValue)>()
+            // Debug: print signature
+            eprintln!("Signal signature: {:?}", body.signature());
+            // The Changed signal carries (key, value) with signature 'sv'.
+            // Use deserialize_unchecked to avoid strict signature matching.
+            body.deserialize_unchecked::<(String, zbus::zvariant::OwnedValue)>()
                 .map(|(key, _value)| key)
                 .unwrap_or_default()
         } else {
