@@ -3,6 +3,7 @@
 //! `dbus-run-session` (TESTING.md integration level).
 
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 struct Daemon(Child);
@@ -14,16 +15,83 @@ impl Drop for Daemon {
     }
 }
 
-fn spawn_daemon(tmpdir: &std::path::Path) -> Daemon {
+/// Both tests use the same well-known bus name; run their daemon phases one
+/// at a time or the losing daemon exits and the winner's client crosses
+/// session boundaries (observed as spurious failures under parallel cargo
+/// test).
+fn bus_slot() -> &'static Mutex<()> {
+    static SLOT: OnceLock<Mutex<()>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(()))
+}
+
+/// Log capture that must never block the test: a background thread drains
+/// the child's stderr/stdout to a shared buffer until EOF (child exit).
+/// Synchronous `io::copy` to EOF from the test thread deadlocks while the
+/// daemon keeps the pipe open.
+struct LogCapture {
+    handle: Option<std::thread::JoinHandle<()>>,
+    buffer: Arc<Mutex<String>>,
+}
+
+impl LogCapture {
+    fn spawn(child: &mut Child) -> LogCapture {
+        let buffer = Arc::new(Mutex::new(String::new()));
+        let stderr = child.stderr.take();
+        let stdout = child.stdout.take();
+        let buf = Arc::clone(&buffer);
+        let handle = std::thread::spawn(move || {
+            use std::io::Read;
+            if let Some(mut s) = stderr {
+                let mut tmp = Vec::new();
+                let _ = s.read_to_end(&mut tmp);
+                if let Ok(text) = String::from_utf8(tmp) {
+                    buf.lock().unwrap().push_str(&text);
+                }
+            }
+            if let Some(mut s) = stdout {
+                let mut tmp = Vec::new();
+                let _ = s.read_to_end(&mut tmp);
+                if let Ok(text) = String::from_utf8(tmp) {
+                    buf.lock().unwrap().push_str(&text);
+                }
+            }
+        });
+        LogCapture {
+            handle: Some(handle),
+            buffer,
+        }
+    }
+
+    fn dump(&self) {
+        let text = self.buffer.lock().unwrap().clone();
+        if !text.trim().is_empty() {
+            eprintln!("=== daemon output ===\n{text}");
+        }
+    }
+}
+
+impl Drop for LogCapture {
+    fn drop(&mut self) {
+        // The Daemon drop above killed the child, so the pipes reach EOF and
+        // the drain thread finishes promptly.
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        self.dump();
+    }
+}
+
+fn spawn_daemon(tmpdir: &std::path::Path) -> (Daemon, LogCapture) {
     let bin = env!("CARGO_BIN_EXE_bytwx-settingsd");
-    let child = Command::new(bin)
+    let mut child = Command::new(bin)
         .env("BYTWX_SETTINGS_PATH", tmpdir.join("settings.json"))
         .env("RUST_LOG", "debug")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn bytwx-settingsd");
-    Daemon(child)
+    let capture = LogCapture::spawn(&mut child);
+    (Daemon(child), capture)
 }
 
 /// Fault case (user caution #3): the daemon dies mid-session. The client
@@ -34,19 +102,13 @@ async fn daemon_death_is_observed_as_typed_error() {
         eprintln!("skipping: BYTWX_SKIP_DBUS_TESTS=1");
         return;
     }
+    let _slot = bus_slot().lock().unwrap();
 
     let tmp = std::env::temp_dir().join(format!("bytwx-it-die-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let mut daemon = spawn_daemon(&tmp);
-    // Give daemon more time to start and claim bus name
-    std::thread::sleep(Duration::from_millis(2000));
-    // Drain any startup output
-    if let Some(stderr) = daemon.0.stderr.take() {
-        let _ = std::io::copy(&mut std::io::BufReader::new(stderr), &mut std::io::sink());
-    }
-    if let Some(stdout) = daemon.0.stdout.take() {
-        let _ = std::io::copy(&mut std::io::BufReader::new(stdout), &mut std::io::sink());
-    }
+    let (daemon, _logs) = spawn_daemon(&tmp);
+    // Give the daemon time to start and claim the bus name.
+    std::thread::sleep(Duration::from_millis(1500));
 
     let conn = zbus::Connection::session().await.expect("session bus");
     let proxy = zbus::Proxy::new(
@@ -88,20 +150,14 @@ async fn settings_roundtrip_and_changed_signal() {
         eprintln!("skipping: BYTWX_SKIP_DBUS_TESTS=1");
         return;
     }
+    let _slot = bus_slot().lock().unwrap();
 
     let tmp = std::env::temp_dir().join(format!("bytwx-it-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let mut daemon = spawn_daemon(&tmp);
+    let (daemon, logs) = spawn_daemon(&tmp);
 
     // Allow the daemon to claim its bus name.
-    std::thread::sleep(Duration::from_millis(2000));
-    // Drain any startup output
-    if let Some(stderr) = daemon.0.stderr.take() {
-        let _ = std::io::copy(&mut std::io::BufReader::new(stderr), &mut std::io::sink());
-    }
-    if let Some(stdout) = daemon.0.stdout.take() {
-        let _ = std::io::copy(&mut std::io::BufReader::new(stdout), &mut std::io::sink());
-    }
+    std::thread::sleep(Duration::from_millis(1500));
 
     let conn = match zbus::Connection::session().await {
         Ok(c) => c,
@@ -144,6 +200,10 @@ async fn settings_roundtrip_and_changed_signal() {
         .expect("Set call");
     let value: zbus::zvariant::OwnedValue =
         proxy.call("Get", &("theme.mode",)).await.expect("Get call");
+    // Debug surface for CI: if the round-trip ever carries a non-string
+    // variant again, the log shows the actual variant (not just the
+    // conversion error).
+    eprintln!("Get(theme.mode) => {:?}", value);
     let s: String = value.try_into().expect("value is string");
     assert_eq!(s, "dark");
 
@@ -159,15 +219,9 @@ async fn settings_roundtrip_and_changed_signal() {
         proxy.call("GetAll", &()).await.expect("GetAll call");
     assert!(all.contains_key("theme.mode"));
 
-    // Clean up daemon and print any stderr for debugging
-    let _ = daemon.0.kill();
-    if let Some(stderr) = daemon.0.stderr.take() {
-        let mut reader = std::io::BufReader::new(stderr);
-        let mut out = String::new();
-        let _ = std::io::Read::read_to_string(&mut reader, &mut out);
-        if !out.is_empty() {
-            eprintln!("=== daemon stderr ===\n{}", out);
-        }
-    }
+    // Clean up: kill the daemon FIRST (LogCapture's drain thread needs the
+    // pipes to reach EOF), then join the drain thread and print the output.
+    drop(daemon);
+    drop(logs);
     std::fs::remove_dir_all(&tmp).ok();
 }
