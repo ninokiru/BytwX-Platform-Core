@@ -18,10 +18,10 @@ impl Drop for Daemon {
 /// Both tests use the same well-known bus name; run their daemon phases one
 /// at a time or the losing daemon exits and the winner's client crosses
 /// session boundaries (observed as spurious failures under parallel cargo
-/// test).
-fn bus_slot() -> &'static Mutex<()> {
-    static SLOT: OnceLock<Mutex<()>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(()))
+/// test). Async mutex so the guard may be held across awaits.
+fn bus_slot() -> &'static tokio::sync::Mutex<()> {
+    static SLOT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    SLOT.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
 /// Log capture that must never block the test: a background thread drains
@@ -102,7 +102,7 @@ async fn daemon_death_is_observed_as_typed_error() {
         eprintln!("skipping: BYTWX_SKIP_DBUS_TESTS=1");
         return;
     }
-    let _slot = bus_slot().lock().unwrap();
+    let _slot = bus_slot().lock().await;
 
     let tmp = std::env::temp_dir().join(format!("bytwx-it-die-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
@@ -150,7 +150,7 @@ async fn settings_roundtrip_and_changed_signal() {
         eprintln!("skipping: BYTWX_SKIP_DBUS_TESTS=1");
         return;
     }
-    let _slot = bus_slot().lock().unwrap();
+    let _slot = bus_slot().lock().await;
 
     let tmp = std::env::temp_dir().join(format!("bytwx-it-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
