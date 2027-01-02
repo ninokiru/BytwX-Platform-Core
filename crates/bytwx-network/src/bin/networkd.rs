@@ -6,6 +6,7 @@
 //! state; secrets are handled by the NM agent machinery, never stored here.
 
 use bytwx_log::init as init_logging;
+use bytwx_polkit::authorize_header;
 use std::collections::HashMap;
 use zbus::proxy;
 use zbus::{connection, interface, zvariant};
@@ -104,7 +105,9 @@ trait NmSettings {
 
 // --- D-Bus interface ---------------------------------------------------------
 
-struct NetworkIface;
+struct NetworkIface {
+    session: zbus::Connection,
+}
 
 fn to_fdo(e: zbus::Error) -> zbus::fdo::Error {
     zbus::fdo::Error::IOError(e.to_string())
@@ -168,7 +171,17 @@ impl NetworkIface {
         mgr.get_wireless_enabled().await.map_err(to_fdo)
     }
 
-    async fn set_wireless_enabled(&self, enabled: bool) -> Result<(), zbus::fdo::Error> {
+    async fn set_wireless_enabled(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        enabled: bool,
+    ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(
+            &self.session,
+            &header,
+            "org.bytwx.Network.SetWirelessEnabled",
+        )
+        .await?;
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
         mgr.set_wireless_enabled(enabled).await.map_err(to_fdo)?;
@@ -251,9 +264,16 @@ impl NetworkIface {
     /// Activate a saved connection on a device (known networks).
     async fn activate_saved(
         &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
         connection_path: String,
         device_path: String,
     ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(
+            &self.session,
+            &header,
+            "org.bytwx.Network.ActivateConnection",
+        )
+        .await?;
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
         mgr.activate_connection(
@@ -270,14 +290,28 @@ impl NetworkIface {
     }
 
     /// Connect to an AP with a PSK (creates a profile via NM; secrets go to
-    /// NM's agent storage, not to BytwX).
+    /// NM's agent storage, not to BytwX — SECURITY.md §4). The PSK is never
+    /// logged; Polkit checks the ORIGINAL caller for org.bytwx.Network.
+    /// ConnectWifi before the NM handoff (SECURITY.md §3).
     async fn connect_wifi(
         &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
         device_path: String,
         ap_path: String,
         ssid: String,
         password: String,
     ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(&self.session, &header, "org.bytwx.Network.ConnectWifi").await?;
+        if ssid.is_empty() || ssid.len() > 32 {
+            return Err(zbus::fdo::Error::InvalidArgs(
+                "ssid must be 1..=32 bytes".into(),
+            ));
+        }
+        if password.len() < 8 || password.len() > 63 {
+            return Err(zbus::fdo::Error::InvalidArgs(
+                "psk must be 8..=63 bytes (wpa-psk)".into(),
+            ));
+        }
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let mgr = NmManagerProxy::new(&sys).await.map_err(to_fdo)?;
 
@@ -315,9 +349,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("network daemon starting");
 
+    // Own session connection, shared with the interface for Polkit checks
+    // (same pattern as storaged — SECURITY.md §3).
+    let session = zbus::Connection::session().await?;
+
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
-        .serve_at(OBJECT_PATH, NetworkIface)?
+        .serve_at(OBJECT_PATH, NetworkIface { session })?
         .build()
         .await?;
 

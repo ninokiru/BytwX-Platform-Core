@@ -10,6 +10,7 @@ path = "src/bin/powerd.rs"
 
 [dependencies]
 bytwx-log = { path = "../bytwx-log" }
+bytwx-polkit = { path = "../bytwx-polkit" }
 zbus.workspace = true
 tokio.workspace = true
 futures-util.workspace = true

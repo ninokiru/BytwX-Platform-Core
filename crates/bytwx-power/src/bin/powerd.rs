@@ -5,6 +5,7 @@
 //! interfaces/org.bytwx.Power.v1.xml.
 
 use bytwx_log::init as init_logging;
+use bytwx_polkit::authorize_header;
 use bytwx_power::{aggregate_percent, read_power_state, PowerState};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -77,6 +78,7 @@ async fn login() -> zbus::Result<zbus::Connection> {
 
 struct PowerIface {
     snapshot: Arc<RwLock<Snapshot>>,
+    session: zbus::Connection,
 }
 
 #[interface(name = "org.bytwx.Power.v1")]
@@ -109,8 +111,14 @@ impl PowerIface {
         self.snapshot.read().await.on_battery
     }
 
-    /// Suspend via logind; Polkit confirms interactively at the system bus.
-    async fn suspend(&self) -> Result<(), zbus::fdo::Error> {
+    /// Suspend via logind. The ORIGINAL caller is Polkit-checked for
+    /// org.bytwx.Power.Suspend first (SECURITY.md §3); logind re-checks with
+    /// its own policy at the system bus.
+    async fn suspend(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(&self.session, &header, "org.bytwx.Power.Suspend").await?;
         let conn = login()
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
@@ -122,7 +130,11 @@ impl PowerIface {
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))
     }
 
-    async fn reboot(&self) -> Result<(), zbus::fdo::Error> {
+    async fn reboot(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(&self.session, &header, "org.bytwx.Power.Reboot").await?;
         let conn = login()
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
@@ -134,7 +146,11 @@ impl PowerIface {
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))
     }
 
-    async fn shutdown(&self) -> Result<(), zbus::fdo::Error> {
+    async fn shutdown(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(&self.session, &header, "org.bytwx.Power.Shutdown").await?;
         let conn = login()
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
@@ -164,7 +180,22 @@ impl PowerIface {
         }
     }
 
-    async fn set_power_profile(&self, profile: String) -> Result<(), zbus::fdo::Error> {
+    async fn set_power_profile(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        profile: String,
+    ) -> Result<(), zbus::fdo::Error> {
+        authorize_header(&self.session, &header, "org.bytwx.Power.SetProfile").await?;
+        // Whitelist the profile ids power-profiles-daemon defines; unknown
+        // values are rejected at the boundary (SECURITY.md §2, typed errors).
+        match profile.as_str() {
+            "performance" | "balanced" | "power-saver" => {}
+            other => {
+                return Err(zbus::fdo::Error::InvalidArgs(format!(
+                    "unknown power profile: {other}"
+                )))
+            }
+        }
         let conn = login()
             .await
             .map_err(|e| zbus::fdo::Error::IOError(e.to_string()))?;
@@ -218,6 +249,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // Own session connection, shared with the interface for Polkit checks
+    // (same pattern as storaged — SECURITY.md §3).
+    let session = zbus::Connection::session().await?;
+
     let iface_state = snapshot.clone();
     let _conn = connection::Builder::session()?
         .name(BUS_NAME)?
@@ -225,6 +260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             OBJECT_PATH,
             PowerIface {
                 snapshot: iface_state,
+                session,
             },
         )?
         .build()

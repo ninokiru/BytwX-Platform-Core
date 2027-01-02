@@ -131,6 +131,7 @@ name = "bytwx-network"
 version = "0.1.0"
 dependencies = [
  "bytwx-log",
+ "bytwx-polkit",
  "futures-util",
  "serde",
  "serde_json",
@@ -153,6 +154,7 @@ name = "bytwx-power"
 version = "0.1.0"
 dependencies = [
  "bytwx-log",
+ "bytwx-polkit",
  "futures-util",
  "tokio",
  "tracing",

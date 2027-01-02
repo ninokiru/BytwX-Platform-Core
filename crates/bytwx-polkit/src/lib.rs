@@ -137,6 +137,25 @@ async fn resolve_pid(connection: &zbus::Connection, caller: &str) -> Result<u32,
         .map_err(|e| e.to_string())
 }
 
+/// One-call guard for D-Bus methods that carry a privileged action: resolves
+/// the caller from the message header (SECURITY.md §3 — never the payload)
+/// and enforces `action_id`. Denied / unresolvable → AccessDenied (§1 fail
+/// closed). Every daemon method touching the system bus calls this first.
+pub async fn authorize_header(
+    session_connection: &zbus::Connection,
+    header: &zbus::message::Header<'_>,
+    action_id: &str,
+) -> Result<(), zbus::fdo::Error> {
+    let caller = header
+        .sender()
+        .ok_or_else(|| zbus::fdo::Error::Failed("missing caller identity".into()))?
+        .to_string();
+    match check_authorization(session_connection, &caller, action_id).await {
+        Authorization::Allowed => Ok(()),
+        Authorization::Denied => Err(zbus::fdo::Error::AccessDenied("denied by policy".into())),
+    }
+}
+
 /// Read process start time (field 22 of /proc/<pid>/stat, in clock ticks).
 /// Returns None when the file cannot be read or parsed (e.g. process exited).
 fn read_pid_start_time(pid: u32) -> Option<u64> {

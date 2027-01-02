@@ -98,6 +98,22 @@ struct SettingsIface {
     path: PathBuf,
 }
 
+/// Key validation at the D-Bus boundary (SECURITY.md §2: validate all
+/// inputs). Keys are `namespace.name` style, bounded length, restricted
+/// alphabet — the store is not a general filesystem.
+fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 128
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_' || b == b'/')
+        && !key.starts_with('/')
+}
+
+/// Bound the persisted payload so one caller cannot grow settings.json
+/// without limit (SECURITY.md §2: strict parsers).
+const MAX_VALUE_JSON_BYTES: usize = 64 * 1024;
+
 #[interface(name = "org.bytwx.Settings.v1")]
 impl SettingsIface {
     fn get(&self, key: &str) -> Result<Value<'_>, zbus::fdo::Error> {
@@ -115,8 +131,18 @@ impl SettingsIface {
         key: String,
         value: zbus::zvariant::OwnedValue,
     ) -> Result<(), zbus::fdo::Error> {
+        if !valid_key(&key) {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "invalid settings key: {key:?}"
+            )));
+        }
         let value: Value<'static> = value.into();
         let json = value_to_json(&value);
+        if serde_json::to_vec(&json).map_or(true, |b| b.len() > MAX_VALUE_JSON_BYTES) {
+            return Err(zbus::fdo::Error::InvalidArgs(
+                "settings value too large".into(),
+            ));
+        }
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.set(&key, json);
@@ -212,6 +238,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn key_grammar_rejects_out_of_contract() {
+        // SECURITY.md §2: keys validated at the boundary.
+        assert!(valid_key("theme.mode"));
+        assert!(valid_key("power/limits/max"));
+        assert!(valid_key("ui_x-1.name"));
+        assert!(!valid_key("")); // empty
+        assert!(!valid_key("/absolute")); // no leading slash
+        assert!(!valid_key("bad key with spaces")); // restricted alphabet
+        assert!(!valid_key("bad;rm -rf")); // no shell metacharacters
+        let long = "a".repeat(129);
+        assert!(!valid_key(&long), "keys over 128 chars rejected");
+        let ok = "a".repeat(128);
+        assert!(valid_key(&ok));
+    }
+
+    #[test]
+    fn value_cap_is_bounded() {
+        assert!(MAX_VALUE_JSON_BYTES == 64 * 1024);
+    }
 
     #[test]
     fn json_value_round_trip_for_scalars() {

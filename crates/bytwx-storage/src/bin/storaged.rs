@@ -5,7 +5,7 @@
 //! USB hotplug events flow through the events daemon.
 
 use bytwx_log::init as init_logging;
-use bytwx_polkit::{check_authorization, Authorization};
+use bytwx_polkit::authorize_header;
 use bytwx_storage::read_mounts;
 use std::collections::HashMap;
 use zbus::proxy;
@@ -93,16 +93,7 @@ impl StorageIface {
         #[zbus(header)] header: zbus::message::Header<'_>,
         block_path: String,
     ) -> Result<String, zbus::fdo::Error> {
-        let caller = header
-            .sender()
-            .ok_or_else(|| zbus::fdo::Error::Failed("missing caller identity".into()))?
-            .to_string();
-        match check_authorization(&self.session, &caller, "org.bytwx.Storage.Mount").await {
-            Authorization::Allowed => {}
-            Authorization::Denied => {
-                return Err(zbus::fdo::Error::AccessDenied("denied by policy".into()))
-            }
-        }
+        authorize_header(&self.session, &header, "org.bytwx.Storage.Mount").await?;
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let fs = UDisksFilesystemProxy::builder(&sys)
             .path(block_path.as_str())
@@ -121,16 +112,7 @@ impl StorageIface {
         #[zbus(header)] header: zbus::message::Header<'_>,
         block_path: String,
     ) -> Result<(), zbus::fdo::Error> {
-        let caller = header
-            .sender()
-            .ok_or_else(|| zbus::fdo::Error::Failed("missing caller identity".into()))?
-            .to_string();
-        match check_authorization(&self.session, &caller, "org.bytwx.Storage.Unmount").await {
-            Authorization::Allowed => {}
-            Authorization::Denied => {
-                return Err(zbus::fdo::Error::AccessDenied("denied by policy".into()))
-            }
-        }
+        authorize_header(&self.session, &header, "org.bytwx.Storage.Unmount").await?;
         let sys = zbus::Connection::system().await.map_err(to_fdo)?;
         let fs = UDisksFilesystemProxy::builder(&sys)
             .path(block_path.as_str())

@@ -41,13 +41,20 @@ impl Settings {
         }
     }
 
-    /// Persist atomically (write temp file, then rename).
+    /// Persist atomically (write temp file, then rename). The store holds
+    /// user preferences only (SECURITY.md §4: no secrets here), and is
+    /// owner-read/write (0600) so other local users cannot read it.
     pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let tmp: PathBuf = path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
@@ -109,5 +116,17 @@ mod tests {
     fn missing_file_is_first_run() {
         let s = Settings::load(Path::new("/nonexistent/bytwx/settings.json")).unwrap();
         assert_eq!(s, Settings::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bytwx-settings-perm-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        Settings::default().save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "SECURITY.md §2: owner read/write only");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
