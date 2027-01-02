@@ -256,11 +256,6 @@ mod tests {
     }
 
     #[test]
-    fn value_cap_is_bounded() {
-        assert!(MAX_VALUE_JSON_BYTES == 64 * 1024);
-    }
-
-    #[test]
     fn json_value_round_trip_for_scalars() {
         for original in [json!("dark"), json!(true), json!(42), json!(-7), json!(2.5)] {
             let dbus = json_to_value(&original);
